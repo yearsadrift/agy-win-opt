@@ -1,0 +1,95 @@
+{
+  "utc": "2026-12-29T08:10:08.926053+00:00",
+  "platform": "10.0.26300",
+  "python": "3.14.7",
+  "seed": 20261229,
+  "sourceSha256": "fd7029b7968c4bea4c216355bafad16b12e4c74a10939a74056e5111aba0ea73",
+  "startup": {
+    "python": {
+      "firstMs": 36.559,
+      "medianMs": 35.045,
+      "p95Ms": 35.045,
+      "warmMs": [
+        35.045
+      ]
+    },
+    "agywin_help": {
+      "firstMs": 136.77,
+      "medianMs": 127.398,
+      "p95Ms": 127.398,
+      "warmMs": [
+        127.398
+      ]
+    },
+    "run_no_store": {
+      "firstMs": 198.633,
+      "medianMs": 194.315,
+      "p95Ms": 194.315,
+      "warmMs": [
+        194.315
+      ]
+    },
+    "run_default": {
+      "firstMs": 246.911,
+      "medianMs": 247.043,
+      "p95Ms": 247.043,
+      "warmMs": [
+        247.043
+      ]
+    }
+  },
+  "logs": [
+    {
+      "mib": 32,
+      "kind": "log",
+      "store": false,
+      "wallMs": 334.315,
+      "mibPerSec": 95.72,
+      "peakWorkingSetBytes": 26456064,
+      "previewBytes": 1743,
+      "reduction": 0.999948055,
+      "roots": 6,
+      "expected": 6,
+      "capture": "disabled"
+    },
+    {
+      "mib": 32,
+      "kind": "log",
+      "store": true,
+      "wallMs": 456.578,
+      "mibPerSec": 70.09,
+      "peakWorkingSetBytes": 33099776,
+      "previewBytes": 2506,
+      "reduction": 0.999925315,
+      "roots": 6,
+      "expected": 6,
+      "capture": "complete"
+    },
+    {
+      "mib": 32,
+      "kind": "varied",
+      "store": false,
+      "wallMs": 543.583,
+      "mibPerSec": 58.87,
+      "peakWorkingSetBytes": 26497024,
+      "previewBytes": 5659,
+      "reduction": 0.999831349,
+      "roots": 6,
+      "expected": 6,
+      "capture": "disabled"
+    },
+    {
+      "mib": 32,
+      "kind": "varied",
+      "store": true,
+      "wallMs": 670.282,
+      "mibPerSec": 47.74,
+      "peakWorkingSetBytes": 34054144,
+      "previewBytes": 6421,
+      "reduction": 0.999808639,
+      "roots": 6,
+      "expected": 6,
+      "capture": "complete"
+    }
+  ]
+}

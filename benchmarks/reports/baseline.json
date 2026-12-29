@@ -1,0 +1,787 @@
+{
+  "status": "WARN",
+  "host": {
+    "os": "10.0.26300",
+    "machine": "AMD64",
+    "cpus": 12,
+    "python": "3.14.7",
+    "ACP": "936",
+    "OEMCP": "936",
+    "win32ACP": 936,
+    "console": [
+      936,
+      65001
+    ],
+    "longPaths": 1,
+    "locale": "en-US"
+  },
+  "environment": {
+    "machine": {},
+    "user": {},
+    "inherited": {
+      "LANG": "C.UTF-8",
+      "LC_ALL": "C.UTF-8",
+      "LC_CTYPE": "C.UTF-8",
+      "NO_COLOR": "1",
+      "TERM": "dumb",
+      "PAGER": "cat",
+      "GIT_PAGER": "cat"
+    },
+    "cleanSpec": {},
+    "pathCounts": [
+      15,
+      32,
+      51,
+      47
+    ]
+  },
+  "warnings": [
+    "脱离控制台时 pwsh 未返回预期退出码",
+    "继承环境与持久化设置有差异"
+  ],
+  "tools": {
+    "python": {
+      "path": "E:\\c6_python\\python.exe",
+      "available": true
+    },
+    "pwsh": {
+      "path": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+      "available": true
+    },
+    "cmd": {
+      "path": "C:\\Windows\\System32\\cmd.exe",
+      "available": true
+    },
+    "git": {
+      "path": "C:\\Program Files\\Git\\cmd\\git.exe",
+      "available": true
+    },
+    "node": {
+      "path": "D:\\node.js\\node.exe",
+      "available": true
+    },
+    "rg": {
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Links\\rg.exe",
+      "available": true
+    },
+    "fd": {
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Links\\fd.exe",
+      "available": true
+    },
+    "duckdb": {
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Links\\duckdb.exe",
+      "available": true
+    },
+    "hyperfine": {
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Links\\hyperfine.exe",
+      "available": true
+    },
+    "curl": {
+      "path": "C:\\Windows\\System32\\curl.exe",
+      "available": true
+    },
+    "tar": {
+      "path": "C:\\Windows\\System32\\tar.exe",
+      "available": true
+    },
+    "7z": {
+      "path": "C:\\Program Files\\7-Zip\\7z.exe",
+      "available": true
+    },
+    "ast-grep": {
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Packages\\ast-grep.ast-grep_Microsoft.Winget.Source_8wekyb3d8bbwe\\ast-grep.exe",
+      "available": true
+    },
+    "jq": {
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Packages\\jqlang.jq_Microsoft.Winget.Source_8wekyb3d8bbwe\\jq.exe",
+      "available": true
+    },
+    "yq": {
+      "path": "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Packages\\MikeFarah.yq_Microsoft.Winget.Source_8wekyb3d8bbwe\\yq.exe",
+      "available": true
+    },
+    "uv": {
+      "path": "E:\\c6_python\\Scripts\\uv.exe",
+      "available": true
+    },
+    "dotnet": {
+      "path": "C:\\Program Files\\dotnet\\dotnet.exe",
+      "available": true
+    },
+    "robocopy": {
+      "path": "C:\\Windows\\System32\\robocopy.exe",
+      "available": true
+    }
+  },
+  "resolution": {
+    "inherited": {
+      "pwsh": [
+        [
+          0,
+          "C:\\Program Files\\PowerShell\\7\\pwsh.exe"
+        ],
+        [
+          15,
+          "C:\\Program Files\\PowerShell\\7\\pwsh.exe"
+        ]
+      ],
+      "rg": [
+        [
+          2,
+          "D:\\node.js\\node_global\\node_modules\\@openai\\codex\\node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\codex-path\\rg.exe"
+        ],
+        [
+          21,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Links\\rg.exe"
+        ],
+        [
+          22,
+          "C:\\Users\\Administrator\\.pi\\agent\\bin\\rg.exe"
+        ]
+      ],
+      "cmd": [
+        [
+          4,
+          "C:\\Windows\\system32\\cmd.exe"
+        ]
+      ],
+      "curl": [
+        [
+          4,
+          "C:\\Windows\\system32\\curl.exe"
+        ],
+        [
+          34,
+          "E:\\ANACONDA\\Library\\bin\\curl.exe"
+        ]
+      ],
+      "tar": [
+        [
+          4,
+          "C:\\Windows\\system32\\tar.exe"
+        ]
+      ],
+      "robocopy": [
+        [
+          4,
+          "C:\\Windows\\system32\\robocopy.exe"
+        ]
+      ],
+      "wsl": [
+        [
+          4,
+          "C:\\Windows\\system32\\wsl.exe"
+        ],
+        [
+          18,
+          "C:\\Program Files\\WSL\\wsl.exe"
+        ],
+        [
+          25,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WindowsApps\\wsl.exe"
+        ]
+      ],
+      "dotnet": [
+        [
+          10,
+          "C:\\Program Files\\dotnet\\dotnet.exe"
+        ]
+      ],
+      "git": [
+        [
+          11,
+          "C:\\Program Files\\Git\\cmd\\git.exe"
+        ]
+      ],
+      "node": [
+        [
+          13,
+          "D:\\node.js\\node.exe"
+        ]
+      ],
+      "npm": [
+        [
+          13,
+          "D:\\node.js\\npm.ps1"
+        ],
+        [
+          13,
+          "D:\\node.js\\npm.cmd"
+        ]
+      ],
+      "npx": [
+        [
+          13,
+          "D:\\node.js\\npx.ps1"
+        ],
+        [
+          13,
+          "D:\\node.js\\npx.cmd"
+        ]
+      ],
+      "7z": [
+        [
+          17,
+          "C:\\Program Files\\7-Zip\\7z.exe"
+        ]
+      ],
+      "agy": [
+        [
+          19,
+          "C:\\Users\\Administrator\\AppData\\Local\\agy\\bin\\agy.exe"
+        ]
+      ],
+      "fd": [
+        [
+          21,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Links\\fd.exe"
+        ],
+        [
+          22,
+          "C:\\Users\\Administrator\\.pi\\agent\\bin\\fd.exe"
+        ]
+      ],
+      "duckdb": [
+        [
+          21,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Links\\duckdb.exe"
+        ]
+      ],
+      "hyperfine": [
+        [
+          21,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Links\\hyperfine.exe"
+        ]
+      ],
+      "uv": [
+        [
+          23,
+          "E:\\c6_python\\Scripts\\uv.exe"
+        ]
+      ],
+      "pip": [
+        [
+          23,
+          "E:\\c6_python\\Scripts\\pip.exe"
+        ],
+        [
+          33,
+          "E:\\ANACONDA\\Scripts\\pip.exe"
+        ]
+      ],
+      "python": [
+        [
+          24,
+          "E:\\c6_python\\python.exe"
+        ],
+        [
+          25,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe"
+        ],
+        [
+          30,
+          "E:\\ANACONDA\\python.exe"
+        ]
+      ],
+      "python3": [
+        [
+          25,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WindowsApps\\python3.exe"
+        ]
+      ],
+      "jq": [
+        [
+          40,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Packages\\jqlang.jq_Microsoft.Winget.Source_8wekyb3d8bbwe\\jq.exe"
+        ]
+      ],
+      "yq": [
+        [
+          41,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Packages\\MikeFarah.yq_Microsoft.Winget.Source_8wekyb3d8bbwe\\yq.exe"
+        ]
+      ],
+      "ast-grep": [
+        [
+          50,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Packages\\ast-grep.ast-grep_Microsoft.Winget.Source_8wekyb3d8bbwe\\ast-grep.exe"
+        ]
+      ]
+    },
+    "clean": {
+      "cmd": [
+        [
+          0,
+          "C:\\Windows\\system32\\cmd.exe"
+        ]
+      ],
+      "curl": [
+        [
+          0,
+          "C:\\Windows\\system32\\curl.exe"
+        ],
+        [
+          30,
+          "E:\\ANACONDA\\Library\\bin\\curl.exe"
+        ]
+      ],
+      "tar": [
+        [
+          0,
+          "C:\\Windows\\system32\\tar.exe"
+        ]
+      ],
+      "robocopy": [
+        [
+          0,
+          "C:\\Windows\\system32\\robocopy.exe"
+        ]
+      ],
+      "wsl": [
+        [
+          0,
+          "C:\\Windows\\system32\\wsl.exe"
+        ],
+        [
+          14,
+          "C:\\Program Files\\WSL\\wsl.exe"
+        ],
+        [
+          21,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WindowsApps\\wsl.exe"
+        ]
+      ],
+      "dotnet": [
+        [
+          6,
+          "C:\\Program Files\\dotnet\\dotnet.exe"
+        ]
+      ],
+      "git": [
+        [
+          7,
+          "C:\\Program Files\\Git\\cmd\\git.exe"
+        ]
+      ],
+      "node": [
+        [
+          9,
+          "D:\\node.js\\node.exe"
+        ]
+      ],
+      "npm": [
+        [
+          9,
+          "D:\\node.js\\npm.ps1"
+        ],
+        [
+          9,
+          "D:\\node.js\\npm.cmd"
+        ]
+      ],
+      "npx": [
+        [
+          9,
+          "D:\\node.js\\npx.ps1"
+        ],
+        [
+          9,
+          "D:\\node.js\\npx.cmd"
+        ]
+      ],
+      "pwsh": [
+        [
+          11,
+          "C:\\Program Files\\PowerShell\\7\\pwsh.exe"
+        ]
+      ],
+      "7z": [
+        [
+          13,
+          "C:\\Program Files\\7-Zip\\7z.exe"
+        ]
+      ],
+      "agy": [
+        [
+          15,
+          "C:\\Users\\Administrator\\AppData\\Local\\agy\\bin\\agy.exe"
+        ]
+      ],
+      "rg": [
+        [
+          17,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Links\\rg.exe"
+        ],
+        [
+          18,
+          "C:\\Users\\Administrator\\.pi\\agent\\bin\\rg.exe"
+        ]
+      ],
+      "fd": [
+        [
+          17,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Links\\fd.exe"
+        ],
+        [
+          18,
+          "C:\\Users\\Administrator\\.pi\\agent\\bin\\fd.exe"
+        ]
+      ],
+      "duckdb": [
+        [
+          17,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Links\\duckdb.exe"
+        ]
+      ],
+      "hyperfine": [
+        [
+          17,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Links\\hyperfine.exe"
+        ]
+      ],
+      "uv": [
+        [
+          19,
+          "E:\\c6_python\\Scripts\\uv.exe"
+        ]
+      ],
+      "pip": [
+        [
+          19,
+          "E:\\c6_python\\Scripts\\pip.exe"
+        ],
+        [
+          29,
+          "E:\\ANACONDA\\Scripts\\pip.exe"
+        ]
+      ],
+      "python": [
+        [
+          20,
+          "E:\\c6_python\\python.exe"
+        ],
+        [
+          21,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe"
+        ],
+        [
+          26,
+          "E:\\ANACONDA\\python.exe"
+        ]
+      ],
+      "python3": [
+        [
+          21,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WindowsApps\\python3.exe"
+        ]
+      ],
+      "jq": [
+        [
+          36,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Packages\\jqlang.jq_Microsoft.Winget.Source_8wekyb3d8bbwe\\jq.exe"
+        ]
+      ],
+      "yq": [
+        [
+          37,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Packages\\MikeFarah.yq_Microsoft.Winget.Source_8wekyb3d8bbwe\\yq.exe"
+        ]
+      ],
+      "ast-grep": [
+        [
+          46,
+          "C:\\Users\\Administrator\\AppData\\Local\\Microsoft\\WinGet\\Packages\\ast-grep.ast-grep_Microsoft.Winget.Source_8wekyb3d8bbwe\\ast-grep.exe"
+        ]
+      ]
+    }
+  },
+  "capabilities": {
+    "python": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "Python 3.14.7"
+      ]
+    },
+    "pwsh": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "PowerShell 7.6.11"
+      ]
+    },
+    "cmd": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "Microsoft Windows [\\xb0\\xe6\\xb1\\xbe 10.0.26300.9818]"
+      ]
+    },
+    "git": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "git version 2.55.0.windows.5"
+      ]
+    },
+    "node": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "v24.22.3"
+      ]
+    },
+    "rg": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "ripgrep 16.0.0 (rev 669cb4c755)"
+      ]
+    },
+    "fd": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "fd 10.5.2"
+      ]
+    },
+    "duckdb": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "v2.0.1 (Cyanoptera) 8d78114e90"
+      ]
+    },
+    "hyperfine": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "hyperfine 2.0.0"
+      ]
+    },
+    "curl": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "curl 8.22.0 (Windows) libcurl/8.22.0 Schannel zlib/1.3.2 WinIDN WinLDAP"
+      ]
+    },
+    "tar": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "bsdtar 3.8.9 - libarchive 3.8.9 zlib/1.2.13.1-motley liblzma/5.8.3 bz2lib/1.0.8 libzstd/1.5.7 cng/2.0 libb2/bundled"
+      ]
+    },
+    "7z": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "7-Zip 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov : 2026-11-06"
+      ]
+    },
+    "ast-grep": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "ast-grep 0.51.4"
+      ]
+    },
+    "jq": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "jq-1.8.2"
+      ]
+    },
+    "yq": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "yq (https://github.com/mikefarah/yq/) version v4.54.3"
+      ]
+    },
+    "uv": {
+      "exit": 0,
+      "versionOrSdkList": [
+        "uv 0.12.23 (46b84fd0b 2026-10-03 x86_64-pc-windows-msvc)"
+      ]
+    },
+    "dotnet": {
+      "exit": 0,
+      "versionOrSdkList": []
+    }
+  },
+  "antigravity": {
+    "appPresent": true,
+    "cliPresent": true,
+    "rules": 0,
+    "skills": 8,
+    "plugins": 2,
+    "cliSkills": 1,
+    "sharedHooks": 0,
+    "mcpServers": 2,
+    "app": {
+      "permissionPreset": "AGENT_PERMISSION_PRESET_TURBO",
+      "enableTerminalSandbox": false,
+      "nonWorkspaceFileAccessPolicy": "AGENT_SETTING_POLICY_ALLOW",
+      "autoExecutionPolicy": "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER"
+    },
+    "cliPermission": "always-proceed",
+    "cliSha256": "a96005a611213c9136a0d54c3b842076c2ee93ee7fd40455e24bd84da1203018",
+    "binaryMarkersOnly": [
+      "--help",
+      "--version",
+      "--print",
+      "--input-format",
+      "--output-format",
+      "--json-schema",
+      "--settings",
+      "--no-server",
+      "--print-timeout",
+      "--disable-slash-commands"
+    ],
+    "historicalEvidence": [
+      "Language server version: 1.6.4",
+      "loaded 2 named hooks from 2 hooks.json"
+    ]
+  },
+  "budget": {
+    "rule": {
+      "bytes": 348,
+      "estimatedTokens": 134
+    },
+    "skill": {
+      "bytes": 1431,
+      "estimatedTokens": 532
+    },
+    "references": 6,
+    "residentEstimate": 214
+  },
+  "integrity": {
+    "sourceSha256": "4e2865ad0712a6214a97e7a61614cc28b47830c6d6a5b711c833bffc832a86bc",
+    "sandbox": "not_selected"
+  },
+  "encoding": {
+    "cleanChild": {},
+    "pipe": {
+      "pwsh": {
+        "exit": 17,
+        "out": "936\r\n65001\r\n65001\r\nWindows\r\n\\xe4\\xb8\\xad\\xe6\\x96\\x87\\xf0\\x9f\\x98\\x80",
+        "stderrBytes": 0
+      },
+      "python": {
+        "exit": 1,
+        "out": "0 cp936 gbk gbk gbk",
+        "stderrBytes": 511
+      },
+      "isolatedUtf8": {
+        "exit": 0,
+        "out": "1 cp936 utf-8 utf-8 utf-8\r\n\\xe4\\xb8\\xad\\xe6\\x96\\x87\\xf0\\x9f\\x98\\x80",
+        "stderrBytes": 0
+      },
+      "node": {
+        "exit": 0,
+        "out": "\\xe4\\xb8\\xad\\xe6\\x96\\x87\\xf0\\x9f\\x98\\x80",
+        "stderrBytes": 0
+      },
+      "git": {
+        "exit": 0,
+        "out": "\\xe4\\xb8\\xad\\xe6\\x96\\x87\\xf0\\x9f\\x98\\x80",
+        "stderrBytes": 0
+      }
+    },
+    "noWindow": {
+      "pwsh": {
+        "exit": 17,
+        "out": "936\r\n936\r\n65001\r\nWindows\r\n\\xd6\\xd0\\xce\\xc4??",
+        "stderrBytes": 0
+      },
+      "python": {
+        "exit": 1,
+        "out": "0 cp936 gbk gbk gbk",
+        "stderrBytes": 511
+      },
+      "isolatedUtf8": {
+        "exit": 0,
+        "out": "1 cp936 utf-8 utf-8 utf-8\r\n\\xe4\\xb8\\xad\\xe6\\x96\\x87\\xf0\\x9f\\x98\\x80",
+        "stderrBytes": 0
+      },
+      "node": {
+        "exit": 0,
+        "out": "\\xe4\\xb8\\xad\\xe6\\x96\\x87\\xf0\\x9f\\x98\\x80",
+        "stderrBytes": 0
+      },
+      "git": {
+        "exit": 0,
+        "out": "\\xe4\\xb8\\xad\\xe6\\x96\\x87\\xf0\\x9f\\x98\\x80",
+        "stderrBytes": 0
+      }
+    },
+    "detached": {
+      "pwsh": {
+        "exit": 0,
+        "out": "",
+        "stderrBytes": 0
+      },
+      "python": {
+        "exit": 1,
+        "out": "0 cp936 gbk gbk gbk",
+        "stderrBytes": 511
+      },
+      "isolatedUtf8": {
+        "exit": 0,
+        "out": "1 cp936 utf-8 utf-8 utf-8\r\n\\xe4\\xb8\\xad\\xe6\\x96\\x87\\xf0\\x9f\\x98\\x80",
+        "stderrBytes": 0
+      },
+      "node": {
+        "exit": 0,
+        "out": "\\xe4\\xb8\\xad\\xe6\\x96\\x87\\xf0\\x9f\\x98\\x80",
+        "stderrBytes": 0
+      },
+      "git": {
+        "exit": 0,
+        "out": "\\xe4\\xb8\\xad\\xe6\\x96\\x87\\xf0\\x9f\\x98\\x80",
+        "stderrBytes": 0
+      }
+    },
+    "appVersion": {
+      "exit": 0,
+      "out": "2.43.1",
+      "stderrBytes": 0
+    }
+  },
+  "utc": "2026-12-29T05:37:25.563476+00:00",
+  "isolatedHelp": {
+    "--help": {
+      "exit": 0,
+      "stdoutBytes": 0,
+      "stderrBytes": 4251,
+      "flags": [
+        "--add-dir",
+        "--agent",
+        "--continue",
+        "--conversation",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--effort",
+        "--hub",
+        "--hub-port",
+        "--input-format",
+        "--json-schema",
+        "--log-file",
+        "--mode",
+        "--model",
+        "--new-project",
+        "--no-server",
+        "--output-format",
+        "--print",
+        "--print-timeout",
+        "--project",
+        "--prompt",
+        "--prompt-interactive",
+        "--remote-agent",
+        "--remote-control",
+        "--resume",
+        "--sandbox",
+        "--server",
+        "--settings"
+      ]
+    },
+    "--version": {
+      "exit": 0,
+      "stdoutBytes": 6,
+      "stderrBytes": 0,
+      "versions": [
+        "1.6.4"
+      ]
+    },
+    "temporaryFiles": 0,
+    "hostConfigUnchanged": true
+  }
+}

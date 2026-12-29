@@ -1,0 +1,1200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>agy-win-opt · Windows Antigravity 极简规则与高护栏诊断执行器</title>
+  <meta name="description" content="面向 Windows 的 Antigravity 极简规则（410 B）、按需技能与纯 Python 3.14 标准库诊断执行器：零全局污染、1 GiB 流式诊断、Win32 Job 进程树回收、八态原子事务与崩溃恢复。" />
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-elev: #0d1526;
+      --card: rgba(15, 23, 42, 0.82);
+      --card-solid: #0f172a;
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(56, 189, 248, 0.38);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --dim: #64748b;
+      --cyan: #38bdf8;
+      --indigo: #818cf8;
+      --emerald: #34d399;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --mono: 'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+      --sans: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+      --radius: 16px;
+      --shadow: 0 20px 50px rgba(2, 6, 23, 0.55);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      color: var(--text);
+      background:
+        radial-gradient(circle at 12% 8%, rgba(56, 189, 248, 0.13), transparent 36%),
+        radial-gradient(circle at 88% 18%, rgba(16, 185, 129, 0.11), transparent 34%),
+        radial-gradient(circle at 50% 85%, rgba(99, 102, 241, 0.09), transparent 45%),
+        var(--bg);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .container {
+      width: min(1140px, 92vw);
+      margin: 0 auto;
+    }
+
+    /* Top Nav */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(14px);
+      background: rgba(7, 11, 20, 0.78);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--mono);
+      font-weight: 700;
+      font-size: 16px;
+      color: var(--text);
+    }
+    .brand:hover { text-decoration: none; }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: linear-gradient(135deg, var(--cyan), var(--emerald));
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.7);
+    }
+    .brand-ver {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(129, 140, 248, 0.16);
+      border: 1px solid rgba(129, 140, 248, 0.35);
+      color: #c7d2fe;
+    }
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 20px;
+      font-size: 14px;
+    }
+    .nav-links a { color: var(--muted); transition: color .18s; }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+    .nav-cta {
+      padding: 7px 14px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(52, 211, 153, 0.18));
+      border: 1px solid rgba(56, 189, 248, 0.4);
+      color: #e0f2fe !important;
+      font-weight: 600;
+    }
+
+    /* Hero */
+    .hero {
+      padding: 64px 0 40px;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #bae6fd;
+      margin-bottom: 18px;
+    }
+    .eyebrow span {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--emerald);
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(32px, 5vw, 52px);
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      background: linear-gradient(95deg, #f8fafc 15%, #7dd3fc 60%, #6ee7b7 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .hero-sub {
+      max-width: 760px;
+      margin: 0 0 28px;
+      font-size: 17px;
+      color: var(--muted);
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 36px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 11px 20px;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 14.5px;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: transform .15s, border-color .15s, background .15s;
+    }
+    .btn:hover { transform: translateY(-1px); text-decoration: none; }
+    .btn-primary {
+      background: linear-gradient(135deg, #0ea5e9, #10b981);
+      color: #03111f;
+      box-shadow: 0 8px 24px rgba(14, 165, 233, 0.28);
+    }
+    .btn-secondary {
+      background: rgba(15, 23, 42, 0.85);
+      border-color: var(--border);
+      color: var(--text);
+    }
+    .btn-secondary:hover { border-color: var(--border-strong); }
+
+    /* KPI Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 14px;
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+    }
+    .kpi-label {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--dim);
+      font-family: var(--mono);
+    }
+    .kpi-value {
+      margin: 6px 0 4px;
+      font-size: 26px;
+      font-weight: 800;
+      font-family: var(--mono);
+      color: var(--text);
+    }
+    .kpi-value.cyan { color: var(--cyan); }
+    .kpi-value.emerald { color: var(--emerald); }
+    .kpi-value.indigo { color: var(--indigo); }
+    .kpi-value.amber { color: var(--amber); }
+    .kpi-desc { font-size: 12.5px; color: var(--muted); }
+
+    /* Sections */
+    section { padding: 48px 0; }
+    .section-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+    .section-head h2 {
+      margin: 0;
+      font-size: 26px;
+      letter-spacing: -0.01em;
+    }
+    .section-head p {
+      margin: 6px 0 0;
+      color: var(--muted);
+      font-size: 14.5px;
+    }
+
+    /* Cards & Grids */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 24px;
+      box-shadow: var(--shadow);
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 16px;
+    }
+    .feat-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      font-family: var(--mono);
+      font-size: 15px;
+      margin-bottom: 12px;
+    }
+    .feat h3 { margin: 0 0 8px; font-size: 17px; }
+    .feat p { margin: 0; color: var(--muted); font-size: 14px; }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .tab-btn {
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.7);
+      color: var(--muted);
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: var(--sans);
+      transition: all .15s;
+    }
+    .tab-btn:hover { color: var(--text); border-color: rgba(148, 163, 184, 0.35); }
+    .tab-btn.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: rgba(56, 189, 248, 0.55);
+      color: #e0f2fe;
+    }
+
+    /* Code Block */
+    .code-wrap {
+      position: relative;
+      background: #060a12;
+      border: 1px solid rgba(51, 65, 85, 0.8);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .code-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: rgba(15, 23, 42, 0.9);
+      border-bottom: 1px solid rgba(51, 65, 85, 0.7);
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .copy-btn {
+      padding: 5px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(56, 189, 248, 0.14);
+      color: #bae6fd;
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background .15s;
+    }
+    .copy-btn:hover { background: rgba(56, 189, 248, 0.25); }
+    .copy-btn.copied {
+      background: rgba(16, 185, 129, 0.22);
+      border-color: rgba(52, 211, 153, 0.55);
+      color: #6ee7b7;
+    }
+    pre {
+      margin: 0;
+      padding: 18px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.6;
+      color: #dbeafe;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    /* Tables & Bars */
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+    }
+    th, td {
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+      vertical-align: middle;
+    }
+    th {
+      color: var(--dim);
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    tr.highlight td { background: rgba(56, 189, 248, 0.07); }
+    .pill {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .pill-ok { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border: 1px solid rgba(52, 211, 153, 0.35); }
+    .pill-warn { background: rgba(251, 191, 36, 0.14); color: #fcd34d; border: 1px solid rgba(251, 191, 36, 0.35); }
+    .pill-bad { background: rgba(244, 63, 94, 0.14); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.35); }
+    .pill-info { background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: 165px 1fr 92px;
+      gap: 12px;
+      align-items: center;
+      margin: 11px 0;
+      font-size: 13px;
+    }
+    .bar-track {
+      height: 12px;
+      background: rgba(30, 41, 59, 0.9);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--cyan), var(--emerald));
+      transition: width .35s ease;
+    }
+    .bar-fill.muted { background: linear-gradient(90deg, #64748b, #475569); }
+    .bar-fill.warn { background: linear-gradient(90deg, #f59e0b, #fb7185); }
+    .bar-val {
+      text-align: right;
+      font-family: var(--mono);
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    /* 8-State Explorer */
+    .state-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .state-chip {
+      padding: 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.72);
+      color: var(--text);
+      text-align: left;
+      cursor: pointer;
+      font-family: var(--mono);
+      transition: all .15s;
+    }
+    .state-chip:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+    .state-chip.active {
+      border-color: var(--cyan);
+      background: rgba(56, 189, 248, 0.14);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.35);
+    }
+    .state-chip small {
+      display: block;
+      margin-top: 4px;
+      font-family: var(--sans);
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .state-detail {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      gap: 18px;
+      padding: 18px;
+      border-radius: 12px;
+      background: #060a12;
+      border: 1px solid rgba(51, 65, 85, 0.8);
+    }
+    .state-detail h3 { margin: 0 0 6px; font-family: var(--mono); font-size: 18px; }
+    .state-detail p { margin: 0 0 10px; color: var(--muted); font-size: 14px; }
+    .state-meta { font-family: var(--mono); font-size: 12.5px; color: #bae6fd; }
+
+    /* Docs Grid */
+    .doc-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+    }
+    .doc-link {
+      display: block;
+      padding: 16px 18px;
+      border-radius: 12px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      transition: border-color .15s, transform .15s;
+    }
+    .doc-link:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-2px);
+      text-decoration: none;
+    }
+    .doc-link strong { display: block; margin-bottom: 4px; font-size: 15px; }
+    .doc-link span { font-size: 13px; color: var(--muted); }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 30px 0 46px;
+      margin-top: 28px;
+      color: var(--dim);
+      font-size: 13.5px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    @media (max-width: 760px) {
+      .state-detail { grid-template-columns: 1fr; }
+      .bar-row { grid-template-columns: 120px 1fr 78px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="#top">
+        <span class="brand-dot"></span>
+        <span>agy-win-opt</span>
+        <span class="brand-ver">v0.1.0</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features">核心护栏</a>
+        <a href="#prompt">一键提示词</a>
+        <a href="#benchmarks">实测消融</a>
+        <a href="#transactions">八态事务</a>
+        <a href="#commands">常用命令</a>
+        <a class="nav-cta" href="https://github.com/yearsadrift/agy-win-opt" target="_blank" rel="noopener">GitHub 仓库 ↗</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top" class="container">
+    <!-- Hero -->
+    <section class="hero">
+      <div class="eyebrow"><span></span> WINDOWS AGENT RUNTIME · PURE CPYTHON 3.14 STDLIB · ZERO GLOBAL POLLUTION</div>
+      <h1>面向 Windows 的极简 Agent 规则与高护栏诊断执行器</h1>
+      <p class="hero-sub">
+        <code>agy-win-opt</code>（<code>agywin</code>）以 <strong>410 B 常驻规则</strong>、<strong>按需专题技能</strong>与<strong>零依赖 Python 3.14 执行器</strong>，解决 Windows 下 <code>rg</code> 挂起、编码损坏、1 GiB 超大日志截断、孙进程泄漏与宿主配置漂移难题——全程零修改系统 ACP、PATH、<code>$PROFILE</code> 与 <code>.gitconfig</code>。
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#prompt">🤖 复制智能体一键安装提示词</a>
+        <a class="btn btn-secondary" href="#benchmarks">📊 查看 50 次消融与 1 GiB 基准</a>
+        <a class="btn btn-secondary" href="https://github.com/yearsadrift/agy-win-opt" target="_blank" rel="noopener">GitHub 源码</a>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">Resident Tax</div>
+          <div class="kpi-value cyan">+300 tok</div>
+          <div class="kpi-desc">410 B 规则；较 v0.2.6 直降 64%–74%</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">1 GiB Streaming</div>
+          <div class="kpi-value emerald">258.7 MiB/s</div>
+          <div class="kpi-desc">峰值内存 32 MiB · 压缩率 99.9999%</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Offline Matrix</div>
+          <div class="kpi-value indigo">156 / 156</div>
+          <div class="kpi-desc">含 os._exit 崩溃恢复与双根隔离验证</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Global Mutations</div>
+          <div class="kpi-value amber">0</div>
+          <div class="kpi-desc">不改 ACP / PATH / $PROFILE / 注册表</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section id="features">
+      <div class="section-head">
+        <div>
+          <h2>✨ 六大核心工程护栏</h2>
+          <p>每一条规则、每一个子命令和每一次写入都有可验证的边界与离线测试兜底。</p>
+        </div>
+      </div>
+      <div class="grid-3">
+        <article class="card feat">
+          <div class="feat-icon">⚡</div>
+          <h3>410 B 极简常驻 + 按需 6 卡技能</h3>
+          <p>常驻规则仅 ~159 est. tokens，消除无路径 <code>rg</code> 挂起（<code>0/2 → 2/2</code>）与方括号路径坑；深入编码、WSL、Git-NTFS 与诊断时再按需展开 <code>/agy-windows</code>。</p>
+        </article>
+        <article class="card feat">
+          <div class="feat-icon">🌊</div>
+          <h3>1 GiB 流式诊断与防重跑补读</h3>
+          <p>超过 16 MiB 永不旁路：分块扫描首错与近期错误，保留 6 语言根因，原始双流按项目身份落盘（<code>%LOCALAPPDATA%\AgyWin\runs</code>），用 <code>show</code> 补读零副作用。</p>
+        </article>
+        <article class="card feat">
+          <div class="feat-icon">🛡️</div>
+          <h3>Win32 Job Object 进程树回收</h3>
+          <p>通过 <code>STARTUPINFOEX</code> 的 <code>JOB_LIST</code> 与 <code>HANDLE_LIST</code> 创建即入 Job，超时或静默触发时连同持管道的孙进程一并终止并回报 <code>terminationConfirmed</code>。</p>
+        </article>
+        <article class="card feat">
+          <div class="feat-icon">🧬</div>
+          <h3>字节级双流与编码保真</h3>
+          <p><code>inspect</code> / <code>read</code> 精确识别 BOM、UTF-8/GBK/GB18030/UTF-16/32 与换行；<code>--mode raw --data json</code> 严格守护结构化输出不被日志摘要污染。</p>
+        </article>
+        <article class="card feat">
+          <div class="feat-icon">🔐</div>
+          <h3>八态原子事务与 128-bit FileId</h3>
+          <p>双根隔离发布，Windows 命名互斥量 + 同目录暂存 + 卷序列号 / 128 位 FileId / DACL / SHA-256 校验，任意阶段硬退出均可通过 <code>Rollback -Recover</code> 恢复。</p>
+        </article>
+        <article class="card feat">
+          <div class="feat-icon">🧼</div>
+          <h3>零全局宿主污染红线</h3>
+          <p>拒绝改写系统 ACP=936、HKCU 环境变量、全局 <code>PATH</code>、PowerShell <code>$PROFILE</code> 与 <code>.gitconfig</code>；人类交互 UTF-8 仅提供独立按需的 <code>HumanUtf8.ps1</code>。</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Prompt Studio -->
+    <section id="prompt">
+      <div class="section-head">
+        <div>
+          <h2>🤖 智能体一键安装与运维提示词</h2>
+          <p>选择场景后一键复制给 Antigravity / Codex / Claude Code / Cursor，自动执行只读预检、计划审查与原子部署。</p>
+        </div>
+      </div>
+      <div class="card">
+        <div class="tabs" id="promptTabs">
+          <button class="tab-btn active" data-prompt="zh">中文完整版（推荐）</button>
+          <button class="tab-btn" data-prompt="en">English Full Safe Install</button>
+          <button class="tab-btn" data-prompt="sandbox">沙箱先试版（零触碰宿主）</button>
+          <button class="tab-btn" data-prompt="ops">升级 / 回滚 / 恢复 / 卸载</button>
+        </div>
+        <div class="code-wrap">
+          <div class="code-bar">
+            <span id="promptLabel">Prompt · 中文完整版（先预演后落盘）</span>
+            <button class="copy-btn" id="copyPromptBtn" type="button">复制提示词</button>
+          </div>
+          <pre id="promptBody"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Benchmarks & Ablation -->
+    <section id="benchmarks">
+      <div class="section-head">
+        <div>
+          <h2>📊 实测数据与新旧消融对比</h2>
+          <p>全部指标来自仓库内可复现的真实 <code>agy 1.6.5</code> 50 次配对消融与固定种子 <code>20261229</code> 离线微基准。</p>
+        </div>
+      </div>
+      <div class="card">
+        <div class="tabs" id="benchTabs">
+          <button class="tab-btn active" data-bench="ablation">50 次真实 agy 消融（vs v0.2.6）</button>
+          <button class="tab-btn" data-bench="stream">1 MiB ~ 1 GiB 流式微基准</button>
+          <button class="tab-btn" data-bench="guardrails">关键护栏能力对比</button>
+        </div>
+
+        <div id="bench-ablation">
+          <p style="margin:0 0 14px;color:var(--muted);font-size:14px;">
+            首轮常驻 Token 增量对比（越低越省上下文；相对裸基线 <code>A0_Bare</code> 的首轮 <code>in + cache</code> 中位差值）：
+          </p>
+          <div class="bar-row">
+            <span>A3 新版纯规则 (410 B)</span>
+            <div class="bar-track"><div class="bar-fill" style="width: 25.4%;"></div></div>
+            <span class="bar-val">+300 tok</span>
+          </div>
+          <div class="bar-row">
+            <span>A4 新版规则 + 技能</span>
+            <div class="bar-track"><div class="bar-fill" style="width: 34.9%;"></div></div>
+            <span class="bar-val">+412 tok</span>
+          </div>
+          <div class="bar-row">
+            <span>A1 旧版 v0.2.6 完整</span>
+            <div class="bar-track"><div class="bar-fill warn" style="width: 98.7%;"></div></div>
+            <span class="bar-val">+1,165 tok</span>
+          </div>
+          <div class="bar-row">
+            <span>A2 旧版去 HKCU 变量</span>
+            <div class="bar-track"><div class="bar-fill muted" style="width: 100%;"></div></div>
+            <span class="bar-val">+1,180 tok</span>
+          </div>
+
+          <div class="table-wrap" style="margin-top:20px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>实验组</th>
+                  <th>Success@1</th>
+                  <th>总墙钟</th>
+                  <th>首轮常驻增量</th>
+                  <th>Control (rg 挂起)</th>
+                  <th>宿主全局修改</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>A0_Bare</code>（裸基线）</td>
+                  <td><span class="pill pill-bad">8 / 10</span></td>
+                  <td>242.34 s</td>
+                  <td>+0 tok</td>
+                  <td>0/2（均超时）</td>
+                  <td>无</td>
+                </tr>
+                <tr>
+                  <td><code>A1_OldFull</code>（v0.2.6）</td>
+                  <td><span class="pill pill-ok">10 / 10</span></td>
+                  <td>172.00 s</td>
+                  <td>+1,165 tok</td>
+                  <td>2/2</td>
+                  <td>5 项 HKCU + $PROFILE + .gitconfig + PATH</td>
+                </tr>
+                <tr>
+                  <td><code>A2_OldNoEnv</code>（去变量）</td>
+                  <td><span class="pill pill-ok">10 / 10</span></td>
+                  <td>160.87 s</td>
+                  <td>+1,180 tok</td>
+                  <td>2/2</td>
+                  <td>证实移除全局环境变量零退化</td>
+                </tr>
+                <tr class="highlight">
+                  <td><strong><code>A3_NewRule</code>（新版规则）</strong></td>
+                  <td><span class="pill pill-ok">10 / 10</span></td>
+                  <td><strong>171.49 s</strong></td>
+                  <td><strong>+300 tok (-74%)</strong></td>
+                  <td><strong>2/2</strong></td>
+                  <td><strong>零全局修改</strong></td>
+                </tr>
+                <tr class="highlight">
+                  <td><strong><code>A4_NewFull</code>（完整新版）</strong></td>
+                  <td><span class="pill pill-ok">10 / 10</span></td>
+                  <td><strong>183.45 s</strong></td>
+                  <td><strong>+412 tok (-64%)</strong></td>
+                  <td><strong>2/2</strong></td>
+                  <td><strong>零全局修改 + 完整流式/Job 护栏</strong></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="bench-stream" style="display:none;">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>负载规模</th>
+                  <th>存储模式</th>
+                  <th>端到端耗时</th>
+                  <th>吞吐速度</th>
+                  <th>峰值工作集内存</th>
+                  <th>预览大小 / 压缩率</th>
+                  <th>6 语言根因命中</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>1 MiB <code>log</code></td>
+                  <td>no-store / store</td>
+                  <td>207 ms / 245 ms</td>
+                  <td>4.83 / 4.08 MiB/s</td>
+                  <td>23.9 / 27.5 MiB</td>
+                  <td>1,042 B / 99.90%</td>
+                  <td><span class="pill pill-ok">6 / 6</span></td>
+                </tr>
+                <tr>
+                  <td>32 MiB <code>log</code>（加固后）</td>
+                  <td>no-store / store</td>
+                  <td>334 ms / 457 ms</td>
+                  <td>95.72 / 70.09 MiB/s</td>
+                  <td>25.2 / 31.6 MiB</td>
+                  <td>1,743 B / 99.995%</td>
+                  <td><span class="pill pill-ok">6 / 6</span></td>
+                </tr>
+                <tr>
+                  <td>100 MiB <code>log</code></td>
+                  <td>no-store / store</td>
+                  <td>566 ms / 911 ms</td>
+                  <td>176.67 / 109.76 MiB/s</td>
+                  <td>24.2 / 31.0 MiB</td>
+                  <td>1,010 B / 99.999%</td>
+                  <td><span class="pill pill-ok">6 / 6</span></td>
+                </tr>
+                <tr class="highlight">
+                  <td><strong>1,024 MiB (1 GiB) <code>log</code></strong></td>
+                  <td>no-store / store</td>
+                  <td><strong>3.96 s / 6.88 s</strong></td>
+                  <td><strong>258.74 / 148.76 MiB/s</strong></td>
+                  <td><strong>25.7 / 32.0 MiB</strong></td>
+                  <td><strong>973 B / 99.9999%</strong></td>
+                  <td><span class="pill pill-ok">6 / 6</span></td>
+                </tr>
+                <tr>
+                  <td>32 MiB <code>varied</code>（逐行变体）</td>
+                  <td>no-store / store</td>
+                  <td>544 ms / 670 ms</td>
+                  <td>58.87 / 47.74 MiB/s</td>
+                  <td>25.3 / 32.5 MiB</td>
+                  <td>5,659 B / 99.98%</td>
+                  <td><span class="pill pill-ok">6 / 6</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="bench-guardrails" style="display:none;">
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>离线护栏测试项</th>
+                  <th>旧版 agy-distill.exe</th>
+                  <th>新版 agywin.py（隔离安装态）</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>20.97 MiB 超大日志 (&gt;16 MiB)</td>
+                  <td><span class="pill pill-bad">触发旁路</span> 吐出 20.97 MiB（0% 压缩）</td>
+                  <td><span class="pill pill-ok">流式护栏</span> 1.73s 输出 2,431 B（99.9884%）</td>
+                </tr>
+                <tr>
+                  <td>双流隔离（JSON stdout + 告警 stderr）</td>
+                  <td><span class="pill pill-bad">混流</span> 合并两流破坏 JSON</td>
+                  <td><span class="pill pill-ok">严格分流</span> <code>show --stream stdout --raw</code> 字节还原</td>
+                </tr>
+                <tr>
+                  <td>30s 睡眠孙进程超时清理</td>
+                  <td><span class="pill pill-bad">无 Job Object</span> 无法回收孙进程</td>
+                  <td><span class="pill pill-ok">Job 回收</span> <code>--timeout 2</code> 返回 124，<code>terminationConfirmed=true</code></td>
+                </tr>
+                <tr>
+                  <td>编码/BOM/方括号检查</td>
+                  <td>无 <code>inspect</code> / <code>read</code></td>
+                  <td><span class="pill pill-ok">独有能力</span> 准确识别 GBK/GB18030/BOM/CRLF 与 SHA-256</td>
+                </tr>
+                <tr>
+                  <td>宿主侵入面与崩溃恢复</td>
+                  <td>改 HKCU / $PROFILE / .gitconfig / PATH</td>
+                  <td><span class="pill pill-ok">零全局污染</span> 八态原子事务 + 128-bit FileId + DACL + Recover</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8-State Transaction Explorer -->
+    <section id="transactions">
+      <div class="section-head">
+        <div>
+          <h2>🔐 八态原子事务引擎交互浏览器</h2>
+          <p>点击任意状态，查看判定依据、安全边界与对应运维动作（宿主 <code>-HostTarget</code> 与沙箱 <code>-Sandbox</code> 共用同一引擎）。</p>
+        </div>
+      </div>
+      <div class="card">
+        <div class="state-grid" id="stateGrid"></div>
+        <div class="state-detail" id="stateDetail"></div>
+      </div>
+    </section>
+
+    <!-- CLI Commands -->
+    <section id="commands">
+      <div class="section-head">
+        <div>
+          <h2>🧪 常用命令速查</h2>
+          <p>点击标签切换场景并一键复制 PowerShell 命令。</p>
+        </div>
+      </div>
+      <div class="card">
+        <div class="tabs" id="cmdTabs">
+          <button class="tab-btn active" data-cmd="host">宿主预检与部署</button>
+          <button class="tab-btn" data-cmd="cross">跨项目诊断与补读</button>
+          <button class="tab-btn" data-cmd="sandbox">零风险沙箱演练</button>
+          <button class="tab-btn" data-cmd="gates">离线门禁与验收</button>
+        </div>
+        <div class="code-wrap">
+          <div class="code-bar">
+            <span id="cmdLabel">PowerShell 7 · 宿主只读预检与原子部署</span>
+            <button class="copy-btn" id="copyCmdBtn" type="button">复制命令</button>
+          </div>
+          <pre id="cmdBody"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Docs Index -->
+    <section id="docs">
+      <div class="section-head">
+        <div>
+          <h2>📚 深入文档与证据归档</h2>
+          <p>所有设计契约、实验原始证据与运维 SOP 均直接随仓库开放查阅。</p>
+        </div>
+      </div>
+      <div class="doc-grid">
+        <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/execution.md" target="_blank" rel="noopener">
+          <strong>执行契约 (execution.md)</strong>
+          <span>四根隔离、编码判定、Win32 Job、双流捕获与脱敏边界</span>
+        </a>
+        <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/transactions.md" target="_blank" rel="noopener">
+          <strong>受管事务 SOP (transactions.md)</strong>
+          <span>Plan / Apply / Verify / Rollback / Recover / Uninstall 全流程</span>
+        </a>
+        <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/acceptance.md" target="_blank" rel="noopener">
+          <strong>验收矩阵 (acceptance.md)</strong>
+          <span>156 项离线用例分组、静态检查与微基准复现方法</span>
+        </a>
+        <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/archive/ablation-old-vs-new.md" target="_blank" rel="noopener">
+          <strong>新旧消融归档 (ablation)</strong>
+          <span>50 次真实 agy 1.6.5 单变量拆分与 6 项离线护栏对比</span>
+        </a>
+        <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/stage4-eval.md" target="_blank" rel="noopener">
+          <strong>阶段 4 实测 (stage4-eval.md)</strong>
+          <span>50 次真实调用与 A01–A12 全量轨迹与文案收敛依据</span>
+        </a>
+        <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/AGENT_INSTALL_PROMPT.md" target="_blank" rel="noopener">
+          <strong>智能体安装提示词全集</strong>
+          <span>中文完整版 / English / 沙箱先试 / 升级与卸载模板</span>
+        </a>
+      </div>
+    </section>
+
+    <footer>
+      <div>agy-win-opt v0.1.0 · Pure CPython 3.14 Stdlib · Windows 11 + PowerShell 7.4+</div>
+      <div>
+        <a href="https://github.com/yearsadrift/agy-win-opt" target="_blank" rel="noopener">GitHub</a> ·
+        <a href="https://github.com/yearsadrift/agy-win-opt/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> ·
+        <a href="https://github.com/yearsadrift/agy-win-opt/blob/main/HANDOFF.md" target="_blank" rel="noopener">HANDOFF</a>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    const PROMPTS = {
+      zh: {
+        label: 'Prompt · 中文完整版（先预演后落盘）',
+        text: `请帮我在当前 Windows 电脑上安全安装并验证 agy-win-opt（仓库：https://github.com/yearsadrift/agy-win-opt ）。
+请严格遵守“零全局污染、先预演后落盘、遇冲突停止并汇报”的原则：
+
+1. 环境预检（只读）：
+   - 确认当前为 Windows 11/10 + PowerShell 7.4+（pwsh）。
+   - 查找本机 Python 3.14 解释器路径，并验证 \`-I -B -S -X utf8\` 隔离模式可正常运行。
+   - 检查 git、rg 是否已安装（可选工具：fd、jq、ast-grep、duckdb、7z、uv）。
+
+2. 克隆仓库与本机工具路径核对：
+   - 将 https://github.com/yearsadrift/agy-win-opt.git 克隆到合适目录（如 D:\\Tools\\agy-win-opt 或我指定的目录）。
+   - 检查 config/tool-policy.json：若本机 Python/Node/Git/pwsh 路径与默认配置不同，先向我列出差异并征求同意后更新（或在管理命令中传入 -PythonExe）。
+
+3. 离线只读验收与宿主预演：
+   - 运行 \`& $py -I -B -S -X utf8 tests/static.py\`
+   - 运行宿主只读检查（零写入）：
+     - \`.\\management\\Doctor.ps1 -HostTarget -Quick -PythonExe $py\`
+     - \`.\\management\\Verify.ps1 -HostTarget -PythonExe $py\`
+     - \`$p = .\\management\\Plan.ps1 -HostTarget -PythonExe $py | ConvertFrom-Json\`
+   - 向我展示 state、roots、release、planId 与 changes 清单，确认仅操作 %LOCALAPPDATA%\\AgyWin 与 ~\\.gemini\\config\\{rules\\agy-windows.md, skills\\agy-windows\\}。
+
+4. 确认后原子部署与验收：
+   - 待我确认后用该新鲜 planId 执行 Apply.ps1 -HostTarget，并运行 Verify 与 Doctor 确认 PASS / ACTIVE 且 installedSha256 == sourceSha256，汇报事务 ID。`
+      },
+      en: {
+        label: 'Prompt · English Full Safe Host Install',
+        text: `Please safely install and verify agy-win-opt (https://github.com/yearsadrift/agy-win-opt) on this Windows machine.
+Follow strict zero-global-pollution and plan-before-apply guardrails (stop and report on any conflict):
+
+1. Read-only preflight:
+   - Confirm Windows + PowerShell 7.4+ (pwsh).
+   - Locate a local Python 3.14 executable and verify isolated mode (\`-I -B -S -X utf8\`).
+   - Check \`git\` and \`rg\` availability.
+
+2. Clone & check machine-local tool paths:
+   - Clone https://github.com/yearsadrift/agy-win-opt.git to a clean folder (e.g., D:\\Tools\\agy-win-opt).
+   - Inspect \`config/tool-policy.json\`. Show any path diffs for Python/Node/Git/pwsh and ask before editing (or pass \`-PythonExe\`).
+
+3. Offline checks & read-only host plan:
+   - Run \`& $py -I -B -S -X utf8 tests/static.py\`.
+   - Run \`Doctor.ps1 -HostTarget -Quick\`, \`Verify.ps1 -HostTarget\`, and \`Plan.ps1 -HostTarget\`.
+   - Report state, roots, release, planId, and changes. Verify zero edits to $PROFILE, .gitconfig, PATH, or registry.
+
+4. Atomic Apply & Verify (after approval):
+   - Run \`Apply.ps1 -HostTarget -PlanId $p.planId\`, then verify \`PASS / ACTIVE\` and \`installedSha256 == sourceSha256\`, and return the transaction ID.`
+      },
+      sandbox: {
+        label: 'Prompt · 沙箱先行版（.sandbox/demo01 零风险演练）',
+        text: `请先把 https://github.com/yearsadrift/agy-win-opt.git 克隆到本地，但先不要改动真实宿主。
+请在仓库内置隔离沙箱 \`-Sandbox demo01\` 中完成一次完整的 Plan -> Apply -> Verify -> Doctor -> Rollback 闭环演练：
+1. 找到本机 Python 3.14 路径 \`$py\`，先运行 \`& $py -I -B -S -X utf8 tests/static.py\`。
+2. 在 \`-Sandbox demo01\` 依次执行 Plan、Apply、Verify、Doctor -Quick、Rollback，汇报每一步返回的 JSON 状态与退出码。
+3. 演练通过后告诉我结果，再由我决定是否执行 \`-HostTarget\` 真实宿主部署。`
+      },
+      ops: {
+        label: 'Prompt · 升级 / 回滚 / 中断恢复 / 完整卸载',
+        text: `请在我的 agy-win-opt 仓库中执行受管维护操作（请先运行 Verify.ps1 -HostTarget 确认当前状态）：
+- 【升级】：拉取最新源码后重新生成新鲜 planId（Plan.ps1 -HostTarget），向我展示变更后再 Apply 并复核 Verify + Doctor。
+- 【回滚】：执行 \`.\\management\\Rollback.ps1 -HostTarget\` 撤销最新一笔活动事务并复核 Verify。
+- 【中断恢复】：若 Verify 处于 APPLYING / ROLLING_BACK / UNINSTALLING / CLEANUP_PENDING，不要手工删标记文件，直接执行 \`.\\management\\Rollback.ps1 -HostTarget -Recover\`。
+- 【卸载】：先运行 \`Plan.ps1 -HostTarget -Uninstall\` 展示待删清单，经我确认后用该 planId 执行 \`Uninstall.ps1 -HostTarget\` 并复核 Verify 为 Empty/EMPTY。`
+      }
+    };
+
+    const STATES = [
+      {
+        name: 'EMPTY',
+        tag: '洁净未安装',
+        badge: 'pill-info',
+        desc: '无归属记录、无活动指针、无 pending 标记且无受管文件；全部历史归档校验通过且已关闭。',
+        next: '允许执行首次 Plan → Apply 安装。',
+        cmd: '$p = .\\management\\Plan.ps1 -HostTarget | ConvertFrom-Json\n.\\management\\Apply.ps1 -HostTarget -PlanId $p.planId'
+      },
+      {
+        name: 'ACTIVE',
+        tag: '健康运行态',
+        badge: 'pill-ok',
+        desc: '归属清单、当前事务与前驱审计链完整一致；受管文件内容、128 位 FileId、安全描述符与目录凭据全部匹配。',
+        next: '允许升级（重新 Plan + Apply）、回滚（Rollback）或卸载（Plan -Uninstall + Uninstall）。',
+        cmd: '.\\management\\Verify.ps1 -HostTarget\n.\\management\\Doctor.ps1 -HostTarget'
+      },
+      {
+        name: 'APPLYING',
+        tag: '安装/升级中断',
+        badge: 'pill-warn',
+        desc: '创建或升级事务尚未提交完成（如进程意外退出）。pending.json 完整记录了每步发布凭据。',
+        next: '严禁手工删标记！直接调用 Rollback -Recover 逆向撤销已发布步骤并回到原态。',
+        cmd: '.\\management\\Rollback.ps1 -HostTarget -Recover\n.\\management\\Verify.ps1 -HostTarget'
+      },
+      {
+        name: 'UNINSTALLING',
+        tag: '卸载中断',
+        badge: 'pill-warn',
+        desc: '受管文件删除阶段尚未推进到清理边界，保留完整 Base64 备份与原始身份证据。',
+        next: '执行 Rollback -Recover 完整恢复卸载前的文件集与 ACTIVE 状态。',
+        cmd: '.\\management\\Rollback.ps1 -HostTarget -Recover\n.\\management\\Verify.ps1 -HostTarget'
+      },
+      {
+        name: 'ROLLING_BACK',
+        tag: '回滚中断',
+        badge: 'pill-warn',
+        desc: '逆向恢复过程中再次中断（连续中断已由 D13 真实进程测试验证）。',
+        next: '再次运行 Rollback -Recover，引擎会自动识别已恢复步骤并幂等继续完成。',
+        cmd: '.\\management\\Rollback.ps1 -HostTarget -Recover'
+      },
+      {
+        name: 'CLEANUP_PENDING',
+        tag: '待清目录与闭环',
+        badge: 'pill-warn',
+        desc: '最终文件集已确定，仅剩由本工具创建的空目录清理、归档关闭与终验步骤；卸载在此阶段不会重新安装。',
+        next: '执行 Rollback -Recover 继续完成目录清理、归档闭环与终验。',
+        cmd: '.\\management\\Rollback.ps1 -HostTarget -Recover'
+      },
+      {
+        name: 'CONFLICT',
+        tag: '外部漂移冲突',
+        badge: 'pill-bad',
+        desc: '检测到受管范围存在外部手工修改、未知暂存文件、非预期目录、属性/DACL 变化或无法证明来源的文件。',
+        next: 'Fail-Closed 保留现场！先人工核对外部变更，引擎绝不盲目覆盖未知内容。',
+        cmd: '.\\management\\Verify.ps1 -HostTarget | ConvertFrom-Json | Format-List'
+      },
+      {
+        name: 'CORRUPT',
+        tag: '校验损坏',
+        badge: 'pill-bad',
+        desc: '归属文件缺失、SHA-256 校验失败、历史审计链断裂、检查权限受阻或状态存在歧义。',
+        next: 'Fail-Closed 保留现场，禁止按空安装覆盖；先检查控制区归档与访问权限。',
+        cmd: '.\\management\\Verify.ps1 -HostTarget | ConvertFrom-Json | Format-List'
+      }
+    ];
+
+    const CMDS = {
+      host: {
+        label: 'PowerShell 7 · 宿主只读预检与原子部署',
+        text: `$py = 'E:\\c6_python\\python.exe'   # 替换为本机 Python 3.14 路径
+.\\management\\Doctor.ps1 -HostTarget -Quick -PythonExe $py
+.\\management\\Verify.ps1 -HostTarget -PythonExe $py
+$p = .\\management\\Plan.ps1 -HostTarget -PythonExe $py | ConvertFrom-Json
+$p | Select-Object state, roots, release, planId
+$p.changes
+
+# 确认清单无误后执行原子安装/升级
+$tx = .\\management\\Apply.ps1 -HostTarget -PythonExe $py -PlanId $p.planId | ConvertFrom-Json
+.\\management\\Verify.ps1 -HostTarget -PythonExe $py
+.\\management\\Doctor.ps1 -HostTarget -PythonExe $py`
+      },
+      cross: {
+        label: 'PowerShell 7 · 安装后在任意项目目录调用 agywin',
+        text: `$py      = 'E:\\c6_python\\python.exe'
+$root    = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AgyWin'
+$version = (Get-Content -Raw -LiteralPath (Join-Path $root 'active.json') | ConvertFrom-Json).release
+$entry   = Join-Path $root "releases\\$version\\agywin.py"
+$aw      = @('-I', '-B', '-S', '-X', 'utf8', $entry, '--workspace', (Get-Location).ProviderPath)
+
+& $py @aw inspect -- '.\\输入[1].txt'
+$json = & $py @aw run --mode diagnostic --timeout 120 -- python build.py
+$r = $json | ConvertFrom-Json
+& $py @aw show $r.id --meta
+& $py @aw show $r.id --stderr --errors
+& $py @aw show $r.id --encoding utf-8 --tail 30`
+      },
+      sandbox: {
+        label: 'PowerShell 7 · 在 .sandbox/demo01 全周期零风险演练',
+        text: `$s  = 'demo01'
+$p  = .\\management\\Plan.ps1 -Sandbox $s | ConvertFrom-Json
+$tx = .\\management\\Apply.ps1 -Sandbox $s -PlanId $p.planId | ConvertFrom-Json
+.\\management\\Verify.ps1 -Sandbox $s
+.\\management\\Doctor.ps1 -Sandbox $s -Quick
+.\\management\\Rollback.ps1 -Sandbox $s -TransactionId $tx.transaction`
+      },
+      gates: {
+        label: 'PowerShell 7 · 离线静态检查、156 项测试套件与基准',
+        text: `$py = 'E:\\c6_python\\python.exe'
+& $py -I -B -S -X utf8 tests/static.py
+& $py -I -B -S -X utf8 tests/suite.py --report
+& $py -I -B -S -X utf8 benchmarks/stage4_verify.py
+# 可选：运行 1 MiB / 100 MiB / 1 GiB 吞吐与峰值内存微基准
+& $py -I -B -S -X utf8 benchmarks/bench.py --samples 30 --mib 1 100 1024`
+      }
+    };
+
+    function copyText(text, btn) {
+      const done = () => {
+        const orig = btn.textContent;
+        btn.textContent = '✓ 已复制';
+        btn.classList.add('copied');
+        setTimeout(() => {
+          btn.textContent = orig;
+          btn.classList.remove('copied');
+        }, 1800);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+      } else {
+        fallbackCopy(text, done);
+      }
+    }
+    function fallbackCopy(text, cb) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (_) {}
+      document.body.removeChild(ta);
+      cb();
+    }
+
+    // Prompt tabs
+    let activePrompt = 'zh';
+    const promptBody = document.getElementById('promptBody');
+    const promptLabel = document.getElementById('promptLabel');
+    const copyPromptBtn = document.getElementById('copyPromptBtn');
+    function renderPrompt(key) {
+      activePrompt = key;
+      promptLabel.textContent = PROMPTS[key].label;
+      promptBody.textContent = PROMPTS[key].text;
+      document.querySelectorAll('#promptTabs .tab-btn').forEach(b =>
+        b.classList.toggle('active', b.dataset.prompt === key)
+      );
+    }
+    document.querySelectorAll('#promptTabs .tab-btn').forEach(b =>
+      b.addEventListener('click', () => renderPrompt(b.dataset.prompt))
+    );
+    copyPromptBtn.addEventListener('click', () => copyText(PROMPTS[activePrompt].text, copyPromptBtn));
+    renderPrompt('zh');
+
+    // Benchmark tabs
+    document.querySelectorAll('#benchTabs .tab-btn').forEach(b => {
+      b.addEventListener('click', () => {
+        const key = b.dataset.bench;
+        document.querySelectorAll('#benchTabs .tab-btn').forEach(x =>
+          x.classList.toggle('active', x.dataset.bench === key)
+        );
+        ['ablation', 'stream', 'guardrails'].forEach(k => {
+          document.getElementById('bench-' + k).style.display = (k === key) ? 'block' : 'none';
+        });
+      });
+    });
+
+    // 8-state explorer
+    const stateGrid = document.getElementById('stateGrid');
+    const stateDetail = document.getElementById('stateDetail');
+    function renderState(name) {
+      const s = STATES.find(x => x.name === name) || STATES[0];
+      stateGrid.querySelectorAll('.state-chip').forEach(el =>
+        el.classList.toggle('active', el.dataset.state === s.name)
+      );
+      stateDetail.innerHTML = `
+        <div>
+          <span class="pill ${s.badge}" style="margin-bottom:8px;">${s.tag}</span>
+          <h3>${s.name}</h3>
+          <p><strong>判据：</strong>${s.desc}</p>
+          <p><strong>建议动作：</strong>${s.next}</p>
+        </div>
+        <div class="code-wrap">
+          <div class="code-bar"><span>典型处理命令</span></div>
+          <pre>${s.cmd}</pre>
+        </div>
+      `;
+    }
+    STATES.forEach(s => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'state-chip';
+      btn.dataset.state = s.name;
+      btn.innerHTML = `<strong>${s.name}</strong><small>${s.tag}</small>`;
+      btn.addEventListener('click', () => renderState(s.name));
+      stateGrid.appendChild(btn);
+    });
+    renderState('ACTIVE');
+
+    // Command tabs
+    let activeCmd = 'host';
+    const cmdBody = document.getElementById('cmdBody');
+    const cmdLabel = document.getElementById('cmdLabel');
+    const copyCmdBtn = document.getElementById('copyCmdBtn');
+    function renderCmd(key) {
+      activeCmd = key;
+      cmdLabel.textContent = CMDS[key].label;
+      cmdBody.textContent = CMDS[key].text;
+      document.querySelectorAll('#cmdTabs .tab-btn').forEach(b =>
+        b.classList.toggle('active', b.dataset.cmd === key)
+      );
+    }
+    document.querySelectorAll('#cmdTabs .tab-btn').forEach(b =>
+      b.addEventListener('click', () => renderCmd(b.dataset.cmd))
+    );
+    copyCmdBtn.addEventListener('click', () => copyText(CMDS[activeCmd].text, copyCmdBtn));
+    renderCmd('host');
+  </script>
+</body>
+</html>

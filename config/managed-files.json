@@ -1,0 +1,11 @@
+{
+  "schema": 2,
+  "entry": "agywin.py",
+  "skill": "gemini/config/skills/agy-windows/SKILL.md",
+  "owner": "agy-win-opt",
+  "release": ["agywin.py", "src/agywin", "config", "antigravity"],
+  "integration": {
+    "antigravity/rules/agy-windows.md": "gemini/config/rules/agy-windows.md",
+    "antigravity/skills/agy-windows": "gemini/config/skills/agy-windows"
+  }
+}

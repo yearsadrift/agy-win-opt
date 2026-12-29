@@ -1,0 +1,14 @@
+{
+  "version": "0.1.0",
+  "timeout": 600,
+  "idle": 0,
+  "maxRecords": 512,
+  "retentionHours": 24,
+  "maxBytes": 1073741824,
+  "chunkBytes": 65536,
+  "previewChars": 8192,
+  "maxLineChars": 4096,
+  "ruleTokens": 160,
+  "skillTokens": 1200,
+  "residentTokens": 300
+}

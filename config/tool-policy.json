@@ -1,0 +1,20 @@
+{
+  "python": "E:\\c6_python\\python.exe",
+  "pwsh": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+  "cmd": "C:\\Windows\\System32\\cmd.exe",
+  "git": "C:\\Program Files\\Git\\cmd\\git.exe",
+  "node": "D:\\node.js\\node.exe",
+  "rg": "{local}\\Microsoft\\WinGet\\Links\\rg.exe",
+  "fd": "{local}\\Microsoft\\WinGet\\Links\\fd.exe",
+  "duckdb": "{local}\\Microsoft\\WinGet\\Links\\duckdb.exe",
+  "hyperfine": "{local}\\Microsoft\\WinGet\\Links\\hyperfine.exe",
+  "curl": "C:\\Windows\\System32\\curl.exe",
+  "tar": "C:\\Windows\\System32\\tar.exe",
+  "7z": "C:\\Program Files\\7-Zip\\7z.exe",
+  "ast-grep": "{local}\\Microsoft\\WinGet\\Packages\\ast-grep.ast-grep_Microsoft.Winget.Source_8wekyb3d8bbwe\\ast-grep.exe",
+  "jq": "{local}\\Microsoft\\WinGet\\Packages\\jqlang.jq_Microsoft.Winget.Source_8wekyb3d8bbwe\\jq.exe",
+  "yq": "{local}\\Microsoft\\WinGet\\Packages\\MikeFarah.yq_Microsoft.Winget.Source_8wekyb3d8bbwe\\yq.exe",
+  "uv": "E:\\c6_python\\Scripts\\uv.exe",
+  "dotnet": "C:\\Program Files\\dotnet\\dotnet.exe",
+  "robocopy": "C:\\Windows\\System32\\robocopy.exe"
+}

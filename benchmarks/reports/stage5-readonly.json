@@ -1,0 +1,182 @@
+{
+  "scope": "仅检查列出的授权位置及其元数据。未枚举共享配置树，未校验其他配置正文。",
+  "fields": [
+    "st_dev",
+    "st_ino",
+    "st_file_attributes",
+    "st_size",
+    "st_mtime_ns"
+  ],
+  "initialObservation": {
+    "C:\\Users\\Administrator\\AppData\\Local\\AgyWin": null,
+    "C:\\Users\\Administrator\\.gemini\\config": [
+      9291559010429806836,
+      1125899907514972,
+      16,
+      4096,
+      1798552774796454800
+    ],
+    "C:\\Users\\Administrator\\.gemini\\config\\rules": [
+      9291559010429806836,
+      562949953679926,
+      16,
+      0,
+      1798519759300274100
+    ],
+    "C:\\Users\\Administrator\\.gemini\\config\\skills": [
+      9291559010429806836,
+      5348024557722082,
+      16,
+      4096,
+      1798544160851123600
+    ],
+    "C:\\Users\\Administrator\\.gemini\\config\\rules\\agy-windows.md": null,
+    "C:\\Users\\Administrator\\.gemini\\config\\skills\\agy-windows": null
+  },
+  "changesBeforeWindow": [
+    "C:\\Users\\Administrator\\.gemini\\config"
+  ],
+  "startUtc": "2026-12-29T14:14:26.332438+00:00",
+  "endUtc": "2026-12-29T14:14:28.927439+00:00",
+  "before": {
+    "C:\\Users\\Administrator\\AppData\\Local\\AgyWin": null,
+    "C:\\Users\\Administrator\\.gemini\\config": [
+      9291559010429806836,
+      1125899907514972,
+      16,
+      4096,
+      1798553444894118400
+    ],
+    "C:\\Users\\Administrator\\.gemini\\config\\rules": [
+      9291559010429806836,
+      562949953679926,
+      16,
+      0,
+      1798519759300274100
+    ],
+    "C:\\Users\\Administrator\\.gemini\\config\\skills": [
+      9291559010429806836,
+      5348024557722082,
+      16,
+      4096,
+      1798544160851123600
+    ],
+    "C:\\Users\\Administrator\\.gemini\\config\\rules\\agy-windows.md": null,
+    "C:\\Users\\Administrator\\.gemini\\config\\skills\\agy-windows": null
+  },
+  "after": {
+    "C:\\Users\\Administrator\\AppData\\Local\\AgyWin": null,
+    "C:\\Users\\Administrator\\.gemini\\config": [
+      9291559010429806836,
+      1125899907514972,
+      16,
+      4096,
+      1798553444894118400
+    ],
+    "C:\\Users\\Administrator\\.gemini\\config\\rules": [
+      9291559010429806836,
+      562949953679926,
+      16,
+      0,
+      1798519759300274100
+    ],
+    "C:\\Users\\Administrator\\.gemini\\config\\skills": [
+      9291559010429806836,
+      5348024557722082,
+      16,
+      4096,
+      1798544160851123600
+    ],
+    "C:\\Users\\Administrator\\.gemini\\config\\rules\\agy-windows.md": null,
+    "C:\\Users\\Administrator\\.gemini\\config\\skills\\agy-windows": null
+  },
+  "matched": true,
+  "checks": [
+    {
+      "args": [
+        "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        "D:\\Agent\\agy-win-opt\\management\\Plan.ps1",
+        "-HostTarget"
+      ],
+      "exitCode": 0,
+      "result": {
+        "area": "host",
+        "state": "EMPTY",
+        "roots": {
+          "release": "C:\\Users\\Administrator\\AppData\\Local\\AgyWin",
+          "integration": "C:\\Users\\Administrator\\.gemini\\config"
+        },
+        "before": null,
+        "release": "041b758f55f57aa4dd78ef86df076edd3d12d18763ef1f1f467e65c1a5a1aadb",
+        "action": "Apply",
+        "planId": "77461ac3205052861100332833391617706c0852d965a6546b067402bc2bd127",
+        "readOnly": true,
+        "changeCount": 36
+      }
+    },
+    {
+      "args": [
+        "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        "D:\\Agent\\agy-win-opt\\management\\Doctor.ps1",
+        "-HostTarget",
+        "-Quick"
+      ],
+      "exitCode": 0,
+      "result": {
+        "status": "PASS",
+        "state": "EMPTY",
+        "mode": "managed-quick",
+        "activeProbes": {
+          "enabled": false
+        },
+        "roots": {
+          "release": "C:\\Users\\Administrator\\AppData\\Local\\AgyWin",
+          "integration": "C:\\Users\\Administrator\\.gemini\\config"
+        },
+        "budget": {
+          "rule": {
+            "bytes": 410,
+            "estimatedTokens": 159
+          },
+          "skill": {
+            "bytes": 2047,
+            "estimatedTokens": 765
+          },
+          "references": 6,
+          "residentEstimate": 239
+        },
+        "integrity": {
+          "sourceSha256": "041b758f55f57aa4dd78ef86df076edd3d12d18763ef1f1f467e65c1a5a1aadb"
+        }
+      }
+    },
+    {
+      "args": [
+        "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-File",
+        "D:\\Agent\\agy-win-opt\\management\\Verify.ps1",
+        "-HostTarget"
+      ],
+      "exitCode": 0,
+      "result": {
+        "status": "Empty",
+        "state": "EMPTY"
+      }
+    }
+  ],
+  "renderedSkill": {
+    "bytes": 2171,
+    "estimatedTokens": 806
+  }
+}

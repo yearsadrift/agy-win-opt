@@ -1,0 +1,288 @@
+<div align="center">
+
+<img src="docs/assets/banner.svg" alt="agy-win-opt Banner" width="100%" />
+
+<p>
+  <a href="https://yearsadrift.github.io/agy-win-opt/"><img src="https://img.shields.io/badge/Docs_%26_Showcase-GitHub_Pages-38bdf8?style=for-the-badge&logo=githubpages&logoColor=white" alt="GitHub Pages" /></a>
+  <img src="https://img.shields.io/badge/Version-v0.1.0-6366f1?style=for-the-badge" alt="Version v0.1.0" />
+  <img src="https://img.shields.io/badge/Platform-Windows_11_%2B_pwsh_7.4%2B-0284c7?style=for-the-badge&logo=powershell&logoColor=white" alt="Windows 11 + pwsh 7.4+" />
+  <img src="https://img.shields.io/badge/Python-3.14%2B_(0_Deps)-10b981?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.14+ 0 Deps" />
+  <img src="https://img.shields.io/badge/Offline_Tests-156%2F156_Pass-22c55e?style=for-the-badge" alt="156/156 Tests Pass" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge" alt="MIT License" /></a>
+</p>
+
+<p>
+  <strong>面向 Windows 的 Antigravity 极简规则、按需技能与高护栏诊断执行器</strong><br/>
+  零全局宿主污染 · 常驻规则仅 410 B（~159 tok） · 1 GiB 流式诊断（258 MiB/s / 32 MiB 内存） · Win32 Job 进程树回收 · 八态原子事务与崩溃恢复
+</p>
+
+<p>
+  <a href="#-为什么选择-agy-win-opt">✨ 核心优势</a> ·
+  <a href="#-实测数据与消融亮点">📊 实测与消融</a> ·
+  <a href="#-智能体一键安装提示词">🤖 一键安装提示词</a> ·
+  <a href="#-手动快速安装与宿主运维">⚡ 快速安装</a> ·
+  <a href="#-跨项目常用命令">🧪 常用命令</a> ·
+  <a href="#-双根架构与八态事务引擎">🏗️ 架构概览</a> ·
+  <a href="https://yearsadrift.github.io/agy-win-opt/">🌐 交互式展示页</a>
+</p>
+
+</div>
+
+---
+
+## ✨ 为什么选择 `agy-win-opt`？
+
+在 Windows 上运行 AI 编程智能体（Antigravity / Codex / Claude Code 等）时，常见四大工程痛点：
+
+1. **命令挂起与进程泄漏**：Windows 无头环境中省略 `rg` 路径导致等待挂起，或超时后子进程/孙进程继续持有管道句柄拖死会话。
+2. **编码与路径地雷**：CP936/GBK、UTF-8 BOM、CRLF 边界、方括号路径（`[1].txt`）与 PowerShell 对象管道破坏原始字节和结构化 JSON 输出。
+3. **超大日志撑爆上下文**：构建或测试输出动辄数十 MB 到 1 GiB，首条根因错误被淹没，重跑有副作用的构建又风险极高。
+4. **“环境优化脚本”污染宿主**：随意改系统 ACP、HKCU 环境变量、`PATH`、`$PROFILE` 或 `.gitconfig`，难以回滚且破坏其他工具。
+
+**`agy-win-opt`（`agywin`）以纯 CPython 3.14 标准库、零运行时依赖、零全局污染的方式系统解决以上问题：**
+
+| 核心模块 | 设计与护栏 |
+| --- | --- |
+| **极简常驻规则** (`antigravity/rules/agy-windows.md`) | 仅 **410 字节**（静态估 `159 tok`，实测首轮增量 `+300 tok/轮`），精准覆盖 `-LiteralPath`、`rg` 显式路径、保留编码换行、补读不重跑，无废话。 |
+| **按需专项技能** (`antigravity/skills/agy-windows/`) | 仅在触发或手动调用 `/agy-windows` 时加载，配套 6 份按问题分流的参考卡片（编码 / 原生执行 / 诊断 / 结构化数据 / Git-NTFS / WSL）。 |
+| **高护栏执行器** (`agywin.py`) | 纯 Python 3.14 标准库（`-I -B -S -X utf8`）：支持 `inspect` / `read` / `run` / `show` / `doctor`；双流隔离、流式诊断预览、项目身份绑定与防漂移补读。 |
+| **Win32 进程树护栏** | 原生 `_winapi` + `ctypes` + `STARTUPINFOEX`（`JOB_LIST` / `HANDLE_LIST`），创建即入 Job Object；`--timeout` / `--idle` 触发时连同孙进程彻底终止并报告 `terminationConfirmed`。 |
+| **八态原子事务引擎** (`management/*.ps1`) | 双根隔离部署（`%LOCALAPPDATA%\AgyWin` + `~\.gemini\config`），Windows 命名互斥量 + 同目录暂存 + 128 位 NTFS `FileId` / 卷序列号 / DACL / SHA-256 校验，支持崩溃后 `Rollback -Recover`。 |
+| **零全局污染边界** | **不修改**系统 ACP=936、全局 PATH/环境变量、PowerShell `$PROFILE`、`.gitconfig` 或注册表；不装 Hook、插件或常驻服务。人类交互 UTF-8 仅提供独立按需脚本 [HumanUtf8.ps1](management/HumanUtf8.ps1)。 |
+
+---
+
+## 📊 实测数据与消融亮点
+
+### 1. 离线流式吞吐与安全护栏（纯标准库，固定种子 `20261229`）
+
+| 负载规模与场景 | 吞吐 / 耗时 | 峰值工作集内存 | 输出压缩率 | 关键验证 |
+| --- | --- | --- | --- | --- |
+| **1 GiB 日志** (`no-store` / `store`) | **258.74 MiB/s** (`3.96s`) / **148.76 MiB/s** (`6.88s`) | **25.7 MiB** / **32.0 MiB** | **99.9999%** (`1 GiB → 973 B / 1.1 KB`) | Python / Rust / TS / Go / .NET / Java **6/6** 根因完整命中 |
+| **100 MiB 日志** (`no-store` / `store`) | **176.67 MiB/s** (`0.57s`) / **109.76 MiB/s** (`0.91s`) | **24.2 MiB** / **31.0 MiB** | **99.999%** (`100 MiB → 1.0 KB / 1.2 KB`) | 6/6 根因命中，退出码透传 |
+| **32 MiB 变体日志** (`varied`, 加固后) | **58.87 MiB/s** / **47.74 MiB/s** | **25.3 MiB** / **32.5 MiB** | **99.98%** | 逐行变动任务 ID 依然保真 |
+| **20.97 MiB 超大日志** (>16 MiB 对比) | `1.73s` 流式完成，输出 `2,431 B` | 有界流式处理 | **99.9884%** | 旧版 `agy-distill.exe` 在 >16 MiB 触发旁路（0% 压缩） |
+| **30s 孙进程超时清理** (`--timeout 2`) | 准时返回退出码 `124` | — | — | `terminationConfirmed=true`，孙进程确认死亡 |
+| **离线验收矩阵** (`tests/suite.py`) | `221.65s` 独立复跑 | — | — | **156 / 156 通过**（0 fail / 0 error / 0 skip），Ruff & mypy 全绿 |
+
+### 2. 真实 `agy 1.6.5` 50 次配对消融（vs 裸基线 & 旧版 `agy-cli-opt v0.2.6`）
+
+> 固定 `agy.exe 1.6.5` + `gemini-4-hydrogen-low --effort low --no-server`，5 组单变量 × 5 类场景 × 2 轮 = 50 次独立新会话，详见 [消融实验归档](docs/archive/ablation-old-vs-new.md) 与 [阶段 4 实测报告](docs/stage4-eval.md)。
+
+| 实验组 | Success@1 | 总墙钟 | 首轮常驻增量 (中位) | `Control` (`rg` 挂起) | 宿主全局侵入 |
+| --- | ---: | ---: | ---: | --- | --- |
+| `A0_Bare`（裸基线） | 8 / 10 | 242.34 s | `+0 tok` | `0/2`（两轮均挂起超时） | 无 |
+| `A1_OldFull`（旧版 v0.2.6 完整） | 10 / 10 | 172.00 s | `+1,165 tok` | `2/2` | 改 5 项 HKCU 环境变量 + `$PROFILE` + `.gitconfig` + PATH |
+| `A2_OldNoEnv`（旧版去 5 项 HKCU 变量） | 10 / 10 | 160.87 s | `+1,180 tok` | `2/2` | 证实 5 项全局环境变量移除后**零退化且更快** |
+| `A3_NewRule`（新版 410 B 常驻规则） | **10 / 10** | **171.49 s** | **`+300 tok` (-74%)** | **`2/2`** | **零全局修改** |
+| `A4_NewFull`（新版规则 + 按需技能 + `agywin`） | **10 / 10** | **183.45 s** | **`+412 tok` (-64%)** | **`2/2`** | **零全局修改 + 完整流式/双流/Job 护栏** |
+
+---
+
+## 🤖 智能体一键安装提示词
+
+直接把下面这段提示词复制给你的 AI 智能体（Antigravity / Codex / Claude Code / Cursor 等），它会自动完成环境预检、本机路径核对、只读计划审查与原子部署：
+
+> 💡 需要 **English 版 / 沙箱先试版 / 升级回滚卸载版**？查看 [docs/AGENT_INSTALL_PROMPT.md](docs/AGENT_INSTALL_PROMPT.md) 或打开 [交互式展示页](https://yearsadrift.github.io/agy-win-opt/) 一键复制。
+
+```text
+请帮我在当前 Windows 电脑上安全安装并验证 agy-win-opt（仓库：https://github.com/yearsadrift/agy-win-opt ）。
+请严格遵守“零全局污染、先预演后落盘、遇冲突停止并汇报”的原则：
+1. 环境预检（只读）：确认 Windows + PowerShell 7.4+（pwsh），定位本机 Python 3.14 路径并验证 `-I -B -S -X utf8` 隔离模式；检查 git 与 rg。
+2. 克隆仓库并检查 config/tool-policy.json：若本机 Python/Node/Git/pwsh 路径与默认配置不同，先列出差异并征求我同意后再调整（或在管理脚本中传入 -PythonExe）。
+3. 离线静态检查与宿主只读预演：运行 `tests/static.py`，然后执行 `Doctor.ps1 -HostTarget -Quick`、`Verify.ps1 -HostTarget` 与 `Plan.ps1 -HostTarget`，向我展示 state、roots、release、planId 与 changes 清单。
+4. 经我确认后，使用该新鲜 planId 执行 `Apply.ps1 -HostTarget`，再用 `Verify.ps1 -HostTarget` 与 `Doctor.ps1 -HostTarget` 确认 PASS / ACTIVE 且 installedSha256 == sourceSha256，并汇报事务 ID。
+```
+
+---
+
+## ⚡ 手动快速安装与宿主运维
+
+### 前置要求
+
+- **操作系统**：Windows 10 / 11
+- **Shell**：PowerShell 7.4+（`pwsh`）
+- **运行时**：CPython **3.14+**（零第三方依赖；标准库即可运行）
+- **工具映射提示**：首次在新机器部署前，请检查 [config/tool-policy.json](config/tool-policy.json) 中固定工具路径（如 `python`、`node`、`git`）是否与本机一致；也可在管理命令中通过 `-PythonExe <路径>` 显式指定 Python 3.14 解释器。
+
+### 1. 宿主只读预检（零写入）
+
+```powershell
+git clone https://github.com/yearsadrift/agy-win-opt.git
+Set-Location -LiteralPath '.\agy-win-opt'
+$py = (Get-Command python.exe).Source   # 请替换为本机 Python 3.14 绝对路径
+
+.\management\Doctor.ps1 -HostTarget -Quick -PythonExe $py
+.\management\Verify.ps1 -HostTarget -PythonExe $py
+$p = .\management\Plan.ps1 -HostTarget -PythonExe $py | ConvertFrom-Json
+$p | Select-Object state, roots, release, planId
+$p.changes
+```
+
+### 2. 确认计划后原子安装 / 升级
+
+```powershell
+# 源码无改动时 Apply 会幂等返回 NoChange；有改动则自动走同流程升级
+$tx = .\management\Apply.ps1 -HostTarget -PythonExe $py -PlanId $p.planId | ConvertFrom-Json
+$tx
+.\management\Verify.ps1 -HostTarget -PythonExe $py
+.\management\Doctor.ps1 -HostTarget -PythonExe $py
+```
+
+### 3. 回滚、中断恢复与卸载
+
+```powershell
+# 回滚最新活动事务（可传入 -TransactionId $tx.transaction 指定）
+.\management\Rollback.ps1 -HostTarget -PythonExe $py
+
+# 若因意外中断处于 APPLYING/ROLLING_BACK/UNINSTALLING/CLEANUP_PENDING，用恢复而非手工删标记
+.\management\Rollback.ps1 -HostTarget -Recover -PythonExe $py
+
+# 完整卸载（受管规则/Skill/活动发行清除；审计归档与 AgyWin\runs 保留）
+$u = .\management\Plan.ps1 -HostTarget -Uninstall -PythonExe $py | ConvertFrom-Json
+.\management\Uninstall.ps1 -HostTarget -PlanId $u.planId -PythonExe $py
+.\management\Verify.ps1 -HostTarget -PythonExe $py
+```
+
+### 4. 零风险沙箱演练（不触碰真实宿主）
+
+```powershell
+$p  = .\management\Plan.ps1 -Sandbox demo01 -PythonExe $py | ConvertFrom-Json
+$tx = .\management\Apply.ps1 -Sandbox demo01 -PlanId $p.planId -PythonExe $py | ConvertFrom-Json
+.\management\Verify.ps1 -Sandbox demo01 -PythonExe $py
+.\management\Doctor.ps1 -Sandbox demo01 -Quick -PythonExe $py
+.\management\Rollback.ps1 -Sandbox demo01 -TransactionId $tx.transaction -PythonExe $py
+```
+
+> 完整运维 SOP 与异常处理见 [受管事务与恢复 SOP](docs/transactions.md)。`-HostTarget` 与 `-Sandbox <name>` 严格互斥，计划不可混用。
+
+---
+
+## 🧪 跨项目常用命令
+
+部署完成后，Skill 模板中的 `@PYTHON_EXE@` 与 `@AGYWIN_ENTRY@` 会自动绑定为当前发行的不可变入口；也可在任意获准项目目录下通过 `active.json` 动态定位：
+
+```powershell
+$root    = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AgyWin'
+$version = (Get-Content -Raw -LiteralPath (Join-Path $root 'active.json') | ConvertFrom-Json).release
+$entry   = Join-Path $root "releases\$version\agywin.py"
+$aw      = @('-I', '-B', '-S', '-X', 'utf8', $entry, '--workspace', (Get-Location).ProviderPath)
+
+# 1. 体检安装指纹、预算与状态区
+& $py @aw doctor
+
+# 2. 检查文件编码、BOM、换行与 SHA-256（支持方括号与中文路径）
+& $py @aw inspect -- '.\输入[1].txt'
+& $py @aw read --encoding utf-8 --lines 1:40 .\README.md
+
+# 3. 诊断模式运行单次长日志命令（首错抽取 + 原始双流落盘，不重跑副作用）
+$json = & $py @aw run --mode diagnostic --timeout 120 -- python build.py
+$r    = $json | ConvertFrom-Json
+& $py @aw show $r.id --meta
+& $py @aw show $r.id --stderr --errors
+& $py @aw show $r.id --encoding utf-8 --tail 30
+
+# 4. 结构化数据严格透传（误选诊断模式会直接报错保护数据）
+& $py @aw run --mode raw --data json --no-store -- jq '.version' .\config\defaults.json
+
+# 5. 含凭据的敏感命令：禁存盘且隐藏输出正文
+& $py @aw run --mode diagnostic --redact-strict -- your-secret-cmd
+```
+
+> 源码运行默认写 `.work\runs`，安装后默认写 `%LOCALAPPDATA%\AgyWin\runs`（单区上限 512 条 / 1 GiB / 24h）。`--workspace` 绑定项目规范路径、卷和目录文件 ID，跨项目补读会被强制拒绝（rc `125`），而同一项目升级版本后仍可无缝补读历史日志。并发时使用 `--run-id <唯一ID>`，`latest` 仅限无并发场景。详细契约见 [执行契约](docs/execution.md)。
+
+---
+
+## 🏗️ 双根架构与八态事务引擎
+
+```mermaid
+flowchart LR
+    subgraph Repo["仓库源码 (只读源)"]
+        SRC["agywin.py + src/agywin<br/>config/ + antigravity/"]
+        MGT["management/*.ps1<br/>Plan · Apply · Verify · Rollback · Uninstall"]
+    end
+
+    subgraph ReleaseRoot["发行与运行根 (%LOCALAPPDATA%\AgyWin)"]
+        REL["releases/&lt;sha256&gt;/<br/>不可变代码与配置"]
+        ACT["active.json<br/>活动版本指针"]
+        CTL["control/<br/>ownership · pending · transactions"]
+        RUN["runs/&lt;run_id&gt;/<br/>项目隔离双流日志 (<=1 GiB)"]
+    end
+
+    subgraph ConfigRoot["受管集成根 (~\.gemini\config)"]
+        RULE["rules/agy-windows.md<br/>410 B 常驻规则"]
+        SKILL["skills/agy-windows/**<br/>绑定解释器与入口的按需技能"]
+    end
+
+    MGT -->|"1. 互斥锁 + 同目录暂存 + 128-bit FileId"| REL
+    REL -->|"2. 校验通过后发布"| ConfigRoot
+    ConfigRoot -->|"3. 原子切换指针与归属"| ACT
+    ACT -.->|"审计链 (<=128 层)"| CTL
+    REL -->|"--workspace 隔离运行"| RUN
+```
+
+### 八态事务状态机
+
+`EMPTY` ⇄ `APPLYING` → `ACTIVE` ⇄ `UNINSTALLING` → `CLEANUP_PENDING` → `EMPTY`（任意中断均可通过 `Rollback -Recover` 进入 `ROLLING_BACK` 恢复；遇外部漂移或校验损坏立即 fail-closed 保留现场进入 `CONFLICT` / `CORRUPT`，绝不盲目覆盖）。
+
+---
+
+## 🗂️ 仓库结构与文档索引
+
+```text
+agy-win-opt/
+├── agywin.py                        # CLI 入口（纯标准库隔离执行）
+├── src/agywin/                      # 核心包（CLI / 编码 / 诊断 / Win32 执行 / 事务 / 审计）
+├── antigravity/
+│   ├── rules/agy-windows.md         # 410 B 常驻规则
+│   └── skills/agy-windows/          # 按需技能模板 + 6 份专题参考卡片
+├── config/                          # 默认阈值、工具白名单、语义退出码、受管清单
+├── management/                      # Plan / Apply / Verify / Doctor / Rollback / Uninstall / HumanUtf8
+├── tests/                           # 静态检查 + 156 项离线验收套件（含真实 os._exit 崩溃恢复）
+├── benchmarks/                      # 微基准、基线探针、阶段 4 评测与历史报告 JSON
+└── docs/
+    ├── index.html                   # 交互式 GitHub Pages 展示页
+    ├── AGENT_INSTALL_PROMPT.md      # 多版本智能体一键安装提示词
+    ├── execution.md                 # 四根边界、编码、Win32 Job 与捕获补读契约
+    ├── transactions.md              # 八态事务、双根隔离与宿主运维 SOP
+    ├── acceptance.md                # 离线门禁矩阵与测试方法
+    ├── stage4-eval.md               # 50 次真实 agy 实测与 A01–A12
+    ├── baseline.md                  # 初始宿主环境基线
+    └── archive/                     # 新旧版本消融归档、变更记录与接力归档
+```
+
+| 专题文档 | 内容简介 |
+| --- | --- |
+| [执行契约](docs/execution.md) | 四根隔离、编码/BOM 判定、Win32 Job Object、双流捕获与脱敏契约 |
+| [受管事务与恢复 SOP](docs/transactions.md) | 宿主部署、升级、回滚、中断恢复、卸载命令与八态状态表 |
+| [智能体安装提示词](docs/AGENT_INSTALL_PROMPT.md) | 中文完整版 / English / 沙箱先试 / 维护与卸载复制模板 |
+| [验收与测试矩阵](docs/acceptance.md) | 156 项测试分组（E/P/X/D/A/L/S + 宿主适配器）与微基准说明 |
+| [50 次真实评测](docs/stage4-eval.md) | 阶段 4 真实 `agy` 评测全记录与文案收敛证据 |
+| [新旧消融实验归档](docs/archive/ablation-old-vs-new.md) | `agy-cli-opt v0.2.6` vs `agy-win-opt v0.1.0` 单变量消融与护栏对比 |
+| [交接基线](HANDOFF.md) | 当前生产发行指纹、门禁证据与架构红线 |
+
+---
+
+## ✅ 离线验收与开发门禁
+
+所有源码、脚本、配置与文档均受 `tests/static.py` 强制约束（UTF-8 无 BOM、LF 换行、末尾换行、PowerShell AST、Token 预算与矩阵编号）：
+
+```powershell
+# 静态语法、编码、PowerShell AST 与 Token 预算检查
+& $py -I -B -S -X utf8 tests/static.py
+
+# 156 项全量离线测试套件（含崩溃恢复与双根模拟）
+& $py -I -B -S -X utf8 tests/suite.py --report
+
+# 阶段 4 评测数据完整性校验（8/8）
+& $py -I -B -S -X utf8 benchmarks/stage4_verify.py
+
+# 可选：按需运行微基准（1 MiB / 100 MiB / 1 GiB）
+& $py -I -B -S -X utf8 benchmarks/bench.py --samples 30 --mib 1 100 1024
+```
+
+---
+
+## 📄 License
+
+本项目基于 [MIT License](LICENSE) 开源。

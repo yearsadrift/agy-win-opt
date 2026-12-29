@@ -1,0 +1,49 @@
+# 项目阶段变更归档（CHANGELOG）
+
+> Layer 3 冷归档：仅按需查阅，严禁将历史段落回写至 [HANDOFF.md](../../HANDOFF.md)。单文件限 `≤ 40 KB / ≤ 700 行`，统一 UTF-8 无 BOM + LF。
+
+---
+
+## 2026-12-29 · 新旧版本配对消融验证（只读评估）
+
+- **实验范围**：在用户明确解除旧项目只读禁令后，执行 `agy-cli-opt v0.2.6` vs `agy-win-opt v0.1.0`（阶段 4.5+5）5 组单变量 × 5 场景 × 2 轮共 50 次真实 `agy 1.6.5` 配对实测（`gemini-4-hydrogen-low --effort low --no-server`，`integrationScope=home`）与 6 项离线微基准/故障护栏对比；全程只读，发行源码、指纹与宿主生产态零改动。详表见[消融归档](ablation-old-vs-new.md)。
+- **核心结论**：
+  - 证伪旧版 5 项全局 HKCU 环境变量（`A1_OldFull` vs `A2_OldNoEnv` 同为 10/10，移除后更快更省：`160.87s / 440.3k` vs `172.00s / 494.6k` 总提示量）。
+  - 验证新版常驻税直降 64%–74%（首轮增量 `+300/+412` vs 旧版 `+1,165` tokens/轮），彻底消除裸基线 `Control` 2/2 `rg` 挂起，且在 `20.97 MiB`（>16 MiB）超大日志、双流 JSON 隔离与 Win32 Job 孙进程超时清理护栏上完胜旧版 `agy-distill.exe`。
+  - 暴露新版唯一短板：阶段 4.5 文案下自然读取 `agy-windows` 仍 `0/8`、自然调用 `agywin.py` `0/10`，而旧版凭 1 跳直调在 `BigLog` 达 `4/4`（单命令 `2,826 B`、`11.6–13.2s`）。维持当前生产态不回退，后续可按需评估无全局污染的 1 跳入口融合或进一步精简规则。
+
+## 2026-12-29 · 阶段 5 独立复核、真机实装与回滚演练收口
+
+- **独立离线门禁与抽审**：在 `D:\Agent\agy-win-opt` 独立复跑 `tests/static.py`、隔离 `ruff`、隔离 `mypy`（13 模块）、`tests/suite.py --report`（**156/156** 通过，`221.65 s`，0 fail / 0 error / 0 skip）与 `benchmarks/stage4_verify.py`（**8/8** 通过），抽审 `manage.py`/`targets.py`/`common.py`/`store.py`/`doctor.py` 及管理脚本确认无回归。发行指纹维持 `041b758f55f57aa4dd78ef86df076edd3d12d18763ef1f1f467e65c1a5a1aadb`。
+- **只读预检与真机实装**：记录 `~\.gemini\config` 既有 39 项基线哈希后，通过 `Doctor -HostTarget -Quick`（`PASS / EMPTY`）、`Verify -HostTarget`（`Empty`）与 `Plan -HostTarget`（`EMPTY`，36 项创建，`planId=77461ac3205052861100332833391617706c0852d965a6546b067402bc2bd127`）。执行首次 `Apply -HostTarget`（事务 `002c9627119e45cb9b98350c73f57b7f`），`Verify`（`PASS / ACTIVE`）与完整 `Doctor`（`PASS`，`installedSha256 == sourceSha256`）通过。
+- **跨项目运行与零漂移验证**：在独立外部中文与方括号目录实测已安装发行版 `doctor`/`inspect`/`read`/`run --mode diagnostic`/`show` 及跨项目隔离（rc `125`），确认日志落入 `%LOCALAPPDATA%\AgyWin\runs`（示例记录 `78e5ba3a2e6d4a7cbb0c281767daeffa`），临时项目与发行目录无额外状态文件，发行目录 27 个文件零漂移，`Verify` 仍为 `PASS`。
+- **真机回滚与生产重装**：执行 `Rollback -HostTarget -TransactionId 002c9627119e45cb9b98350c73f57b7f` 回到 `EMPTY`，确认规则/Skill/指针/发行目录已清除、归档与运行日志按约保留、既有 38 项非受管配置与 PowerShell 7 `$PROFILE` 零变化（`remote_plugin_sync_state.json` 仅在实装前由 Antigravity 后台周期更新）。随后重新 `Plan` + `Apply` 完成最终生产实装（活动事务 `c48cbee59d8643c5a27b95d231d4d090`），`Verify`/`Doctor` 全绿且幂等 `Apply` 返回 `NoChange`。
+- **真实 `agy` 1.6.5 轻量冒烟**：两次最小 `--no-server --model gemini-4-hydrogen-low --effort low --print`（0 工具调用）验证已加载 `agy-windows.md` 常驻规则及 `/agy-windows` 技能展开（返回绑定指纹前 12 位 `041b758f55f5` 与 `--workspace` 前置约定）；`agy plugin list` 与 `agy mcp list` 确认既有 2 插件与 2 MCP 服务完好。接力单归档至 [20261229-stage5-verify-deploy.md](relays/20261229-stage5-verify-deploy.md)。
+
+## 2026-12-29 · 阶段 4.5 与阶段 5
+
+- [规则](../../antigravity/rules/agy-windows.md)明确 `rg` 搜内容时指定文件或 `.`，管道输入除外。单次长日志改为执行前查看诊断示例。[Skill](../../antigravity/skills/agy-windows/SKILL.md) 保留手动入口和 `--workspace`。估算规则 159、Skill 765、当前路径渲染后 806、常驻发现 239。
+- 宿主和沙箱共用[八态事务](../transactions.md)。六个管理脚本支持 `-HostTarget`。双根按 Known Folder 定位，模板绑定已验证解释器和不可变入口。运行记录默认写入 `AgyWin\runs`，安装版按项目补读。
+- 隔离测试增加宿主适配器全生命周期、文件身份和共享配置保护、PowerShell 参数、实际渲染示例、升级与卸载硬中断恢复。真实宿主只读预演 EMPTY，Doctor PASS，Verify Empty。独立复验窗口内 6 个授权位置未变，较早观察到配置父目录时间变化。见[只读证据](../../benchmarks/reports/stage5-readonly.json)。
+- 发行指纹 `041b758f55f57aa4dd78ef86df076edd3d12d18763ef1f1f467e65c1a5a1aadb`。156/156 通过，耗时 248.89 秒，失败、错误和跳过均为 0。阶段 4 离线回放 8/8。无新增模型调用，未对真实宿主执行写操作。独立验收后再做宿主实装与回滚。
+
+## 2026-12-29 · 阶段 4 实测
+
+- [50 次真实调用与 A01–A12](../stage4-eval.md) 记录成功 48/50，专项 40/40，控制题 8/10。两次超时均在没有搜索路径的 `rg` 命令之后出现。专项自然读取 0/24，手动 A04 成功。版本证据分段，保留原始报告，不将耗时差归因于辅助程序。
+
+## 2026-12-29 · 两轮加固
+
+- 执行层补强工程隔离、编码、进程树、退出码和日志证据。事务层加入卷与 128 位 FileId、安全描述符、硬中断恢复、归档历史与目录归属。两次全量回归均为 151/151，上一发行指纹 `11da7d08b95e6ee272223839a3f285d5c57f114820960977d62f8c2dd8fecd9d`。
+
+## 2026-12-29 · v0.1.0 阶段 1–3 工作区构建与验收
+
+- **范围**：在空白目录 `D:\Agent\agy-win-opt` 内从零构建面向 Windows 上 Antigravity App 与 `agy` CLI 的运行底座（阶段 1–3，不修改真实宿主 `~/.gemini/config/`、注册表、PATH、全局环境变量或 PowerShell Profile）。
+- **核心交付**：
+  - 认知层：[agy-windows.md](../../antigravity/rules/agy-windows.md)（`348 B` / 估约 `134 tokens`）与 [SKILL.md](../../antigravity/skills/agy-windows/SKILL.md)（`1,431 B` / 估约 `532 tokens` + 6 份 `references/`，常驻合计估约 `214 tokens`）。
+  - 核心辅助程序：[agywin.py](../../agywin.py) 与 [src/agywin/](../../src/agywin/)（CPython 3.14 标准库零依赖，覆盖 5 层编码契约、原生参数与路径安全、双流并发排空、Win32 Job Object 进程树与超时、`raw`/`text`/`diagnostic` 三模式、多语言根因首错提取、运行存证与 `show` 补读）。
+  - 管理平面与基线：[management/](../../management/) 沙箱事务脚本（`Plan`/`Apply`/`Verify`/`Doctor`/`Rollback`/`Uninstall`/`HumanUtf8`），以及 [baseline.md](../baseline.md)、[execution.md](../execution.md)、[transactions.md](../transactions.md)、[acceptance.md](../acceptance.md)。
+- **验证结果**：
+  - `tests/static.py` 通过（57 项矩阵编号、Python AST、PowerShell Parser、JSON、frontmatter、预算与链接全部通过）。
+  - `tests/suite.py --report` 通过 **72/72**（`21.83 s`，`sourceSha256=4e2865ad0712a6214a97e7a61614cc28b47830c6d6a5b711c833bffc832a86bc`）。
+  - `benchmarks/bench.py` 完成 30 轮暖启动与 `1/100/1024 MiB` 日志压测（`1 GiB` 日志峰值工作集 `25.65–31.95 MiB`，压缩率 `99.9999%`，根因召回 `6/6`）。
+- **交接体系**：初始化三层交接文档（[HANDOFF.md](../../HANDOFF.md)、[TEMPLATE.md](../relay/TEMPLATE.md)、本归档），并通过 `Check-HandoffBudget.ps1` 与 `tests/static.py` 双门禁。

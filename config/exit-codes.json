@@ -1,0 +1,8 @@
+{
+  "rg": {"1": "no_match"},
+  "git:diff": {"1": "different"},
+  "git:grep": {"1": "no_match"},
+  "git:merge-base": {"1": "not_ancestor"},
+  "robocopy": {"1": "copied", "2": "extra", "3": "copied_extra", "4": "mismatch", "5": "copied_mismatch", "6": "extra_mismatch", "7": "copied_extra_mismatch"},
+  "pytest": {"1": "test_failure", "2": "interrupted", "3": "internal_error", "4": "usage_error", "5": "no_tests", "6": "max_warnings_exceeded"}
+}

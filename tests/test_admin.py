@@ -1,0 +1,237 @@
+import json
+from unittest.mock import patch
+import subprocess as sp
+
+from agywin.audit import audit, frontmatter
+from agywin.common import ROOT, TOOLS, data, digest
+from agywin.manage import Sandbox, inventory
+from support import Case, PY
+
+
+class Management(Case):
+    def setUp(self):
+        super().setUp()
+        self.box = Sandbox(self.key)
+
+    def apply(self, uninstall=False, source=ROOT, interrupt=None):
+        plan = self.box.prepare(uninstall, source)[0]
+        return self.box.commit(plan["planId"], uninstall, source, interrupt)
+
+    def snapshot(self):
+        return {
+            p.relative_to(self.box.host): digest(p) for p in self.box.host.rglob("*") if p.is_file()
+        }
+
+    def version2(self):
+        for key, b in inventory().items():
+            if not key.startswith("gemini/"):
+                self.put(b, "source/" + key)
+        source = self.base / "source"
+        rule = source / "antigravity/rules/agy-windows.md"
+        rule.write_bytes(rule.read_bytes() + b"\n")
+        return source
+
+    def ps(self, name, *extra):
+        process = sp.run(
+            [
+                TOOLS["pwsh"],
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                ROOT / "management" / (name + ".ps1"),
+                "-Sandbox",
+                self.key,
+                *extra,
+            ],
+            cwd=self.base,
+            stdin=sp.DEVNULL,
+            capture_output=True,
+            timeout=20,
+            creationflags=sp.CREATE_NO_WINDOW,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr[:600])
+        return json.loads(process.stdout)
+
+    def test_D01_plan(self):
+        plan = self.box.prepare()[0]
+        self.assertEqual(plan, self.box.prepare()[0])
+        self.assertTrue(plan["changes"])
+        self.assertEqual(list(self.base.iterdir()), [])
+        self.assertRaises(ValueError, Sandbox, "D:\\outside")
+
+    def test_D02_apply(self):
+        plan = self.box.prepare()[0]
+        tx = self.apply()
+        self.assertEqual(tx["status"], "Applied")
+        self.assertEqual({p.as_posix() for p in self.snapshot()}, set(plan["changes"]))
+        self.assertEqual(self.box.verify()["transaction"], tx["transaction"])
+        release = self.box.host / "releases" / tx["release"]
+        self.assertEqual(
+            sp.run([*PY, release / "agywin.py", "--help"], capture_output=True).returncode, 0
+        )
+
+    def test_D03_repeat(self):
+        self.apply()
+        before = self.snapshot()
+        self.assertEqual(self.apply()["status"], "NoChange")
+        self.assertEqual(before, self.snapshot())
+
+    def test_D04_upgrade(self):
+        first = self.apply()
+        before = self.snapshot()
+        second = self.apply(source=self.version2())
+        self.assertNotEqual(first["release"], second["release"])
+        self.assertTrue((self.box.host / "releases" / first["release"]).is_dir())
+        self.box.rollback(tx=second["transaction"])
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.box.verify()["release"], first["release"])
+
+    def test_D05_interrupt(self):
+        before = self.apply()
+        original = self.snapshot()
+        source = self.version2()
+        with self.assertRaises(InterruptedError):
+            self.apply(source=source, interrupt=5)
+        self.assertRaises(ValueError, self.box.verify)
+        self.assertEqual(Sandbox(self.key).rollback(recover=True)["status"], "Recovered")
+        self.assertEqual(original, self.snapshot())
+        self.assertEqual(self.box.verify()["release"], before["release"])
+        self.assertEqual(self.box.rollback(recover=True)["status"], "NoChange")
+
+    def test_D06_drift(self):
+        self.apply()
+        target = self.box.host / "gemini/config/rules/agy-windows.md"
+        target.write_bytes(b"user edit")
+        self.assertRaises(ValueError, self.box.prepare)
+        self.assertRaises(ValueError, self.box.rollback)
+        self.assertRaises(ValueError, self.apply, True)
+        self.assertEqual(target.read_bytes(), b"user edit")
+        d = self.invoke("doctor", "--quick", rc=1)
+        self.assertEqual(json.loads(d.stdout)["status"], "FAIL")
+
+    def test_hard_exit_mid_commit(self):
+        code = """
+import sys,os
+sys.path.insert(0,sys.argv[1])
+import agywin.manage as manager
+box=manager.Sandbox(sys.argv[2])
+write=manager.atomic
+def stop(p,*args):
+    write(p,*args)
+    if p.is_relative_to(box.host):
+        os._exit(75)
+manager.atomic=stop
+manager.main(['Apply','--area',box.name,'--plan-id',box.prepare()[0]['planId']])
+"""
+        child = sp.run(
+            [*PY, "-c", code, ROOT / "src", self.key],
+            cwd=self.base,
+            capture_output=True,
+            timeout=15,
+        )
+        self.assertEqual(child.returncode, 75, child.stderr)
+        self.assertTrue(self.box.pending.exists())
+        self.assertEqual(self.ps("Rollback", "-Recover")["status"], "Recovered")
+        self.assertIsNone(self.box.verify())
+        self.assertFalse(self.box.host.exists())
+
+    def test_D07_collision(self):
+        conflict = self.put("mine", "host/gemini/config/rules/agy-windows.md")
+        self.assertRaises(ValueError, self.box.prepare)
+        self.assertEqual(conflict.read_bytes(), b"mine")
+        self.assertFalse(self.box.active.exists())
+
+    def test_D08_rollback(self):
+        tx = self.apply()
+        self.assertRaises(ValueError, self.box.rollback, False, "0" * 32)
+        self.box.rollback(tx=tx["transaction"])
+        self.assertFalse(self.box.host.exists())
+        self.assertIsNone(self.box.verify())
+
+    def test_D09_uninstall(self):
+        self.apply()
+        self.apply(source=self.version2())
+        f = self.put("user", "host/gemini/config/rules/manual.md")
+        self.assertEqual(self.apply(True)["status"], "Uninstalled")
+        self.assertEqual(list(self.snapshot()), [f.relative_to(self.box.host)])
+        self.assertEqual(f.read_bytes(), b"user")
+        self.assertIsNone(self.box.verify())
+
+    def test_D10_noninterference(self):
+        from agywin.doctor import LM, CU, MACHINE
+
+        # 用非空哨兵文件模拟用户配置、注册表和 PATH，禁止实际访问宿主。
+        home = self.base / "fixture"
+        machine = self.put("machine-path", "fixture/machine")
+        user = self.put("user-path", "fixture/user")
+        env = self.put("process-path", "fixture/process")
+        def reg(hive, key, name):
+            return (machine if hive == LM else user).read_bytes()
+
+        def host():
+            paths = [
+                home / ".gitconfig",
+                home / ".gemini/config/config.json",
+                home / ".gemini/config/hooks.json",
+                home / ".gemini/config/mcp_config.json",
+                home / ".gemini/antigravity-cli/settings.json",
+                home / "Documents/PowerShell/Microsoft.PowerShell_profile.ps1",
+            ]
+            for f in paths:
+                if not f.exists() and seed:
+                    self.put("sentinel", f)
+            return (
+                reg(LM, MACHINE, "Path"),
+                reg(CU, "Environment", "Path"),
+                env.read_bytes(),
+                [(f, digest(f) if f.is_file() else None) for f in paths],
+                [p.resolve() for p in TOOLS.values()],
+            )
+
+        seed = True
+        state = host()
+        seed = False
+        with (patch("winreg.OpenKey", side_effect=AssertionError("宿主注册表")),
+              patch("os.putenv", side_effect=AssertionError("环境写入")),
+              patch("os.unsetenv", side_effect=AssertionError("环境删除")),
+              patch("pathlib.Path.home", return_value=home)):
+            self.apply()
+            self.apply(True)
+        self.assertEqual(state, host())
+
+    def test_ps_wrappers(self):
+        plan = self.ps("Plan")
+        self.assertEqual(list(self.base.iterdir()), [])
+        tx = self.ps("Apply", "-PlanId", plan["planId"])
+        self.assertEqual(self.ps("Verify")["status"], "PASS")
+        self.assertEqual(self.ps("Doctor", "-Quick")["integrity"]["sandbox"], "verified")
+        self.assertEqual(
+            self.ps("Rollback", "-TransactionId", tx["transaction"])["status"], "RolledBack"
+        )
+        self.ps("Apply", "-PlanId", plan["planId"])
+        plan = self.ps("Plan", "-Uninstall")
+        self.assertEqual(self.ps("Uninstall", "-PlanId", plan["planId"])["status"], "Uninstalled")
+        self.assertEqual(self.ps("Verify")["status"], "Empty")
+
+    def test_stale_plan(self):
+        plan = self.box.prepare()[0]
+        self.assertRaises(ValueError, self.box.commit, plan["planId"], False, self.version2())
+        self.assertFalse(self.box.host.exists())
+
+    def test_archive_damage(self):
+        tx = self.apply()
+        path = self.box.archive(tx["transaction"])
+        doc = json.loads(path.read_bytes())
+        doc["transaction"]["old"] = {}
+        path.write_bytes(data(doc))
+        self.assertRaises(ValueError, self.box.rollback)
+        self.assertTrue(self.box.host.exists())
+
+    def test_audit(self):
+        result = audit()
+        self.assertLessEqual(result["rule"]["estimatedTokens"], 160)
+        self.assertLessEqual(result["residentEstimate"], 300)
+        self.assertEqual(result["references"], 6)
+        for text in ("hello", "---\nname: a\nname: b\n---\nx", "---\ndescription: a: b\n---\nx"):
+            self.assertRaises(ValueError, frontmatter, text)
