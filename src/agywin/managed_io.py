@@ -35,6 +35,26 @@ def serialized(root):
         win.CloseHandle(handle)
 
 
+def lease_name(root):
+    return "Global\\agywin-lease-" + sha(os.path.normcase(str(root)).encode())
+
+
+@contextmanager
+def lease(root, *, writing=False):
+    """先声明自己再检查对方。读者共享事件，最后一个句柄随进程退出自动释放。"""
+    prefix = lease_name(root)
+    own, other = ("-write", "-read") if writing else ("-read", "-write")
+    handle = win.CreateEventW(0, True, False, prefix + own)
+    try:
+        conflict = win.OpenEventW(0x100000, False, prefix + other)
+        if conflict:
+            win.CloseHandle(conflict)
+            raise ValueError("ACTIVE_LEASE" if writing else "TRANSACTION_PENDING")
+        yield
+    finally:
+        win.CloseHandle(handle)
+
+
 class FileIdInfo(ct.Structure):
     _fields_ = [("volume", ct.c_uint64), ("identifier", ct.c_ubyte * 16)]
 

@@ -2,7 +2,7 @@
 
 ## 四根与项目身份
 
-安装根 INSTALL_ROOT 固定源码、策略、工具与脚本桥接。源码的 WORK_ROOT 默认为安装根，已安装发行版默认为调用者当前目录。推荐使用入口绝对路径并在子命令前传 `--workspace <目录>`。项目根约束 inspect、read、管道清单、相对项目脚本、cwd 和 stdin。子进程自行解释其余参数，按自身权限运行。
+安装根 INSTALL_ROOT 固定源码、能力声明与脚本桥接。本机工具锁由 STATE_ROOT 下的活动指针选择。源码的 WORK_ROOT 默认为安装根，已安装发行版默认为调用者当前目录。推荐使用入口绝对路径并在子命令前传 `--workspace <目录>`。项目根约束 inspect、read、管道清单、相对项目脚本、cwd 和 stdin。子进程自行解释其余参数，按自身权限运行。
 
 源码的 STATE_ROOT 为仓库 `.work`。入口位于 `AgyWin/releases/<64 位小写十六进制摘要>` 时，STATE_ROOT 固定为该 AgyWin 目录，运行数据、控制文件均在发行目录之外。宿主集成根由 Profile Known Folder 下的 `.gemini/config` 定位，沙箱另有模拟映射。切换项目不会重定位状态或配置。安装版 doctor 核对发行指纹、预算与状态路径。宿主管理状态另用仓库的 Verify 和 Doctor -HostTarget。
 
@@ -22,11 +22,30 @@ inspect 返回原始长度、SHA-256、编码候选、BOM 和换行统计。read
 
 `encoding.splice` 是仅限工作区沙箱的内部接口。它用旧哈希和半开字节区间进行替换，检查字符边界、CRLF、BOM、编码往返和未修改字节。它将原文件装入内存，适合小型精确补丁。未提供对真实项目的通用写入入口。大文件按需分块读取。
 
+## 本机工具锁与短入口
+
+`config/tool-policy.json` 的 schema 3 声明 18 项能力。核心工具为 Python 3.14、pwsh、cmd、Git。node、rg 等缺失时仍可安装，调用缺失项返回 `MISSING_OPTIONAL` 和 125。源码态优先使用当前解释器和系统已知目录。项目内同名文件和 PATH 候选不能覆盖裸命令。显式指定路径前由调用者确认来源。
+
+安装态从 `active.json` 读取 `release` 和 `binding`，核对当前归属凭据与 `bindings/<bindingId>.json` 摘要。每个进程首次解析已绑定程序时校验最终路径、卷、128 位 FileId 和 SHA-256，保留文件读句柄至调用结束。程序漂移返回 `TOOL_DRIFT`，不会自动改用另一个程序。管理版和已安装版 Doctor 都核验当前绑定及短入口。升级工具后按[重绑定流程](transactions.md#发现与重绑定)审阅新快照。
+
+在 PowerShell 7.4+ 的 FileSystem 项目中，非敏感构建可用受管短入口。无需注册别名或改 PATH。
+
+```powershell
+$d = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AgyWin\d.ps1'
+& $d python build.py
+$rc = $LASTEXITCODE
+```
+
+脚本在当前 pwsh 中直接调用绑定的 Python，使用 `-I -B -S -X utf8 <活动发行>\agywin.py --workspace <ProviderPath> run --mode diagnostic --`。余下参数逐项传给目标，不执行表达式。字面分隔符建议写成 `'--'` 或用字符串数组展开，避免 PowerShell 在调用脚本前消费语法标记。正常调用只输出一条诊断 JSON，保留原退出码，不二次执行或自动补读。无目标、非文件系统位置或维护中返回 125。与哈希入口共享运行租约和原始双流存证。默认原始日志可能含敏感信息。需要禁存、严格脱敏、超时参数、原始数据或补读时，使用下方完整入口。
+
 ## 命令
 
 ```powershell
-$py = 'E:\c6_python\python.exe'
-$aw = @('-I','-B','-S','-X','utf8','.\agywin.py')
+$root = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AgyWin'
+$active = Get-Content -LiteralPath "$root\active.json" -Raw | ConvertFrom-Json
+$lock = Get-Content -LiteralPath "$root\bindings\$($active.binding).json" -Raw | ConvertFrom-Json
+$py = $lock.tools.python.resolvedPath
+$aw = @('-I','-B','-S','-X','utf8',"$root\releases\$($active.release)\agywin.py",'--workspace',(Get-Location).ProviderPath)
 $run = & $py @aw run --mode diagnostic --timeout 60 -- git --no-pager --version
 $rc = $LASTEXITCODE
 $r = $run | ConvertFrom-Json
@@ -36,7 +55,7 @@ $r = $run | ConvertFrom-Json
 & $py @aw show $r.id --stderr --errors
 ```
 
-- 裸命令只解析 config/tool-policy.json 中的映射。缺失时报告错误，避免切换到其他程序。允许直接调用获准的本地 exe。参数按 Windows 常见 CRT 规则序列化。自定义命令行解析器仍需按工具验证。
+- 允许直接调用获准的本地 exe。参数按 Windows 常见 CRT 规则序列化。自定义命令行解析器仍需按工具验证。
 - 工作区 ps1 通过 pwsh -NoProfile -NonInteractive -File 在独立子进程内初始化 UTF-8 并转发参数。脚本显式写原生字节时仍按自己的契约。cmd 和 bat 使用 cmd /d /v:off /s /c，拒绝可能二次解释的动态字符或过长参数。含此类内容走普通 exe 或输入文件。
 - --pipeline 接收工作区内 JSON 文件，内容为 1–16 个字符串 argv 数组。运行前校验全部阶段。最终 stdout 及各段 stderr 分开，前段使用 stderr1、stderr2，末段名为 stderr。中间 stdout 直连且不另外复制。
 - Windows 使用 CPython 3.14 自带 _winapi、ctypes 和 msvcrt。使用 STARTUPINFOEX 的 JOB_LIST 和 HANDLE_LIST，复制三条流的句柄并在创建挂起进程时加入 Job。属性不支持时降级为挂起后分配。全部阶段创建成功后下游先恢复。查看 created、resumed、exited、failedStage（从零起）和 sideEffectsUncertain。无法加入作业时终止本次挂起进程。只用于一次性命令，最后关闭 Job，包含持有管道的孙进程。外部传输消费者仍须持续读取 raw 输出。

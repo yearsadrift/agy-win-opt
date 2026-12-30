@@ -11,7 +11,8 @@ import time
 import threading
 from typing import Any
 
-from .common import INSTALL_ROOT, WORK_ROOT, TOOLS, checked, config, lexical, local, open_file, project_path
+from . import bindings
+from .common import INSTALL_ROOT, INSTALLED, WORK_ROOT, checked, config, lexical, local, open_file, project_path
 
 kernel = ct.WinDLL("kernel32", use_last_error=True)
 KILL_ON_CLOSE = 0x2000
@@ -64,15 +65,24 @@ def resolve(name, work=WORK_ROOT):
     """项目脚本使用显式路径。只给固定工具保留系统硬链接和 WinGet 链接例外。"""
     p = lexical(name)
     if not p.anchor and len(p.parts) == 1 and not name.startswith(("./", ".\\")):
-        tool = TOOLS.get(p.stem.lower()) if p.suffix.lower() in ("", ".exe") else None
-        if not tool:
-            raise ValueError("未固定的工具请提供工作区路径或绝对 exe 路径")
-        p = tool
-    pinned = p in TOOLS.values()
-    if pinned or (p.is_absolute() and p.suffix.lower() == ".exe" and not p.is_relative_to(work)):
+        if p.suffix.lower() not in ("", ".exe"):
+            raise ValueError("未固定的工具")
+        return bindings.resolve_tool(p.stem.lower())
+    if not p.is_absolute() and p.suffix.lower() == ".exe":
+        p = project_path(p, work)
+    if p.is_absolute() and p.suffix.lower() == ".exe":
+        if INSTALLED:
+            tools = bindings.runtime_tools()
+            for name, row in tools.items():
+                if p in (Path(row["path"]), Path(row["resolvedPath"])):
+                    return bindings.resolve_tool(name, tools)
+        elif p.stem.lower() in bindings.TOOLS:
+            row = next(bindings.candidates(p.stem.lower(), {}), None)
+            if row and p in (Path(row["path"]), Path(row["resolvedPath"])):
+                return Path(row["resolvedPath"])
+    if p.is_absolute() and p.suffix.lower() == ".exe" and not p.is_relative_to(work):
         local(p)
-        if not pinned:
-            checked(p, Path(p.anchor))
+        checked(p, Path(p.anchor))
         target = p.resolve(strict=True)
         local(target)
         if target.suffix.lower() != ".exe" or not target.is_file():
@@ -81,7 +91,7 @@ def resolve(name, work=WORK_ROOT):
     else:
         target = project_path(p, work)
         base = work
-    with open_file(target, base=base, linked=pinned):
+    with open_file(target, base=base):
         return target
 
 
@@ -128,9 +138,15 @@ def identity(exe):
     stem = path.stem.lower()
     if not path.anchor and len(path.parts) == 1:
         return stem
-    if stem in TOOLS and path == TOOLS[stem].resolve():
-        return stem
-    if stem == "pytest" and path == TOOLS["python"].parent / "Scripts/pytest.exe":
+    if INSTALLED:
+        for name, row in bindings.runtime_tools().items():
+            if path == Path(row["resolvedPath"]):
+                return name
+    elif stem in bindings.TOOLS:
+        row = next(bindings.candidates(stem, {}), None)
+        if row and path == Path(row["resolvedPath"]):
+            return stem
+    if stem == "pytest" and path == bindings.resolve_tool("python").parent / "Scripts/pytest.exe":
         return stem
     return ""
 

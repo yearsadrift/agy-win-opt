@@ -8,6 +8,7 @@ import sys
 import time
 import uuid
 
+from .bindings import ToolError
 from .common import area, DEFAULTS, open_file, project_path, send
 from .diagnostics import Preview
 from .native import Job, command, identity, semantic, cancel_thread_io
@@ -193,6 +194,7 @@ def run(opts, stages, interrupt):
     sizes = dict.fromkeys(["stdout", *errkeys], 0)
     previews: dict[str, Preview] = {}
     failure = None
+    tool_error = None
     states = [dict(created=False, resumed=False, exited=False, exitCode=None, jobAssignment=None,
                    semantic="unknown") for _ in stages]
     capture = None
@@ -322,6 +324,8 @@ def run(opts, stages, interrupt):
                 pass
     except (KeyboardInterrupt, Exception) as exc:
         failure = type(exc).__name__
+        if isinstance(exc, ToolError):
+            failure, tool_error = exc.code, str(exc)
         cancelled = isinstance(exc, KeyboardInterrupt)
         if storing and capture is None:
             init_error = exc
@@ -411,6 +415,8 @@ def run(opts, stages, interrupt):
             cleanupErrors=job.errors if job else [], delivery=delivery,
             durationMs=round(1000 * (time.monotonic() - start), 2), capture="disabled",
         )
+        if tool_error:
+            result["message"] = tool_error
         if init_error:
             result.update(capture="init_failed", message=str(init_error)[:500],
                           storageWarnings=getattr(init_error, "issues", []))

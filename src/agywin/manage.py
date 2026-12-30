@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from contextlib import ExitStack
 from copy import deepcopy
 from enum import StrEnum
 import json
@@ -10,12 +11,14 @@ import sys
 from pathlib import Path
 import uuid
 
+from . import bindings
 from .common import ROOT, area, atomic as save, checked, data, sha, stat_or_none
 from .managed_io import (
     Conflict,
     Corrupt,
     atomic,
     directory_id,
+    lease,
     read_file,
     require,
     serialized,
@@ -23,6 +26,7 @@ from .managed_io import (
 from .managed_io import atomic as publish_marker
 from .targets import (
     GEMINI,
+    LAUNCHER,
     POINTER,
     SKILL,
     host_roots,
@@ -84,6 +88,20 @@ def backup(info, key):
     return raw
 
 
+def valid_pointer(manifest):
+    files = manifest["files"]
+    pointer = {"release": manifest["release"]}
+    if "binding" in manifest:
+        key = manifest["binding"]
+        if (not bindings.HEX.fullmatch(key) or files.get(f"bindings/{key}.json") != key
+                or LAUNCHER not in files):
+            return False
+        pointer["binding"] = key
+    elif LAUNCHER in files or any(k.startswith("bindings/") for k in files):
+        return False
+    return files.get(POINTER) == sha(data(pointer))
+
+
 def check_manifest(value, name):
     if value is None:
         return
@@ -92,7 +110,7 @@ def check_manifest(value, name):
         value["owner"] != "agy-win-opt"
         or value["area"] != name
         or not re.fullmatch("[a-f0-9]{64}", value["release"])
-        or files.get(POINTER) != sha(data({"release": value["release"]}))
+        or not valid_pointer(value)
         or set(files) != set(ids)
         or not any(k.startswith("releases/" + value["release"] + "/") for k in files)
     ):
@@ -108,11 +126,13 @@ class Transaction(Targets):
     def __init__(self, name, base, host, integration, state):
         super().__init__(name, base, host, integration, state)
         self.roots = [str(host), str(integration)]
-        self.transactions = checked("transactions", self.state)
+        # v0.1.1 会按旧清单格式重读所有已关闭归档，故新记录独立存放。
+        self.legacy = checked("transactions", self.state)
+        self.transactions = checked("binding-transactions", self.base)
         self._observed: dict[str, dict] = {}
 
     def boundary(self, path):
-        for root in (self.state, self.integration, self.host):
+        for root in (self.state, self.transactions, self.integration, self.host):
             if path.is_relative_to(root):
                 return root
         raise Corrupt("目标越界")
@@ -123,10 +143,17 @@ class Transaction(Targets):
     def archive(self, tx):
         if not re.fullmatch("[a-f0-9]{32}", tx):
             raise Corrupt("事务标识无效")
-        return checked(tx + ".json", self.transactions)
+        old = checked(tx + ".json", self.legacy)
+        current = checked(tx + ".json", self.transactions)
+        if stat_or_none(old) is not None:
+            if stat_or_none(current) is not None:
+                raise Corrupt("事务标识重复")
+            return old
+        return current
 
     def load_tx(self, tx):
-        evidence, raw = read_file(self.archive(tx), self.transactions)
+        path = self.archive(tx)
+        evidence, raw = read_file(path, path.parent)
         if raw is None:
             raise Corrupt("事务归档缺失 " + tx)
         doc = json.loads(raw)
@@ -184,8 +211,8 @@ class Transaction(Targets):
         before = None if create else self._observed[info["id"]]
         self.require(path, before)
         raw = seal(info)
-        save(path, raw, checksum(before), base=self.transactions)
-        evidence, actual = read_file(path, self.transactions)
+        save(path, raw, checksum(before), base=path.parent)
+        evidence, actual = read_file(path, path.parent)
         if actual != raw:
             raise Corrupt("写入后归档校验失败")
         self._observed[info["id"]] = evidence
@@ -213,7 +240,7 @@ class Transaction(Targets):
 
     def check_control(self, stage=None):
         if stat_or_none(self.state) is not None:
-            allowed = {p.name for p in (self.active, self.pending, self.transactions, stage) if p}
+            allowed = {p.name for p in (self.active, self.pending, self.legacy, stage) if p}
             for child in self.state.iterdir():
                 if child.name not in allowed:
                     raise Corrupt("未知控制文件 " + child.name)
@@ -265,8 +292,10 @@ class Transaction(Targets):
     def check_history(self, history, pending, *, collect=False):
         live = {item["id"] for item in history}
         orphans: list[dict] = []
-        if stat_or_none(self.transactions) is not None:
-            for path in self.transactions.iterdir():
+        for folder in (self.legacy, self.transactions):
+            if directory_id(folder, folder) is None:
+                continue
+            for path in folder.iterdir():
                 if path.suffix != ".json":
                     raise Corrupt("未知归档文件 " + path.name)
                 if path.stem not in live and path.stem != pending:
@@ -321,10 +350,15 @@ class Transaction(Targets):
             except OSError, ValueError, KeyError, TypeError:
                 return State.CORRUPT
 
-    def prepare(self, uninstall=False, source=ROOT):
+    def prepare(self, uninstall=False, source=ROOT, *, explicit=None, rebind=False, probe=True):
         with serialized(self.base):
             old = self.verify_internal()
-            plan = self.plan(old, uninstall, source)
+            plan = self.plan(old, uninstall, source, explicit=explicit, rebind=rebind)
+            if probe and not uninstall:
+                lock = plan[3][f"bindings/{plan[0]['bindingId']}.json"]
+                row = json.loads(lock)["tools"]["python"]
+                with bindings.verified("python", row):
+                    bindings.validate_python(row)
             if (
                 plan[0]["changes"]
                 and not uninstall
@@ -343,6 +377,7 @@ class Transaction(Targets):
                 owner="agy-win-opt",
                 transaction=tx,
                 release=plan["release"],
+                binding=plan["bindingId"],
                 files=files,
                 identities={k: v for k, v in ids.items() if k in files},
             )
@@ -371,6 +406,7 @@ class Transaction(Targets):
             createdDirs={},
             owner=step(plan["before"], None, current),
         )
+        self.state.mkdir(parents=True, exist_ok=True)
         self.persist(info, create=True)
         self.load_tx(tx)
         self.mark(info)
@@ -436,23 +472,31 @@ class Transaction(Targets):
         self.persist(info)
         return item[field]
 
-    def commit(self, plan_id, uninstall=False, source=ROOT, interrupt=None):
-        with serialized(self.base):
-            plan, old, files, payload = self.prepare(uninstall, source)
+    def commit(self, plan_id, uninstall=False, source=ROOT, interrupt=None, *,
+               explicit=None, rebind=False):
+        with serialized(self.base), lease(self.host, writing=True), ExitStack() as pins:
+            plan, old, files, payload = self.prepare(uninstall, source, explicit=explicit, rebind=rebind, probe=False)
             if plan["planId"] != plan_id:
                 raise ValueError("计划已变化，请重新 Plan")
             if not plan["changes"]:
                 return dict(status="NoChange", state=plan["state"])
+            if not uninstall:
+                snapshot = payload["bindings/" + plan["bindingId"] + ".json"]
+                tools = json.loads(snapshot)["tools"]
+                for name, row in tools.items():
+                    pins.enter_context(bindings.verified(name, row))
+                bindings.validate_python(tools["python"])
             info = self.begin(plan, old, files)
             new = info["new"]
             validated = False
             steps = list(info["changes"].items())
             if uninstall:
+                self.publish(info, OWNER, info["owner"], None, info["owner"]["original"])
                 steps.reverse()
             for i, (key, item) in enumerate(steps, 1):
-                if new and not validated and (key.startswith(GEMINI) or key == POINTER):
+                if new and not validated and (key.startswith(GEMINI) or key in (POINTER, LAUNCHER)):
                     for k in files:
-                        if k.startswith("releases/"):
+                        if k.startswith(("releases/", "bindings/")):
                             self.require(self.target(k), new["identities"][k])
                     validated = True
                 published = self.publish(
@@ -466,10 +510,10 @@ class Transaction(Targets):
             owner = info["owner"]
             blob = data(new) if new else None
             owner["after"] = sha(blob) if blob else None
-            self.publish(info, OWNER, owner, blob, owner["original"])
             if uninstall:
                 self.start_cleanup(info, None, None, uninstall=True)
             else:
+                self.publish(info, OWNER, owner, blob, owner["original"])
                 info["phase"] = State.ACTIVE
                 self.persist(info)
                 self.finish(info, new)
@@ -477,7 +521,7 @@ class Transaction(Targets):
                 status="Uninstalled" if uninstall else "Applied",
                 transaction=info["id"],
                 state=State.EMPTY if uninstall else State.ACTIVE,
-                release=plan["release"],
+                release=plan["release"], bindingId=plan["bindingId"],
             )
 
     def finish(self, info, expected):
@@ -648,6 +692,8 @@ class Transaction(Targets):
                     state["identities"][key] = evidence
         steps = list(info["changes"].items())
         if info["new"] is not None:
+            if not state and current[OWNER]:
+                current[OWNER] = self.publish(info, OWNER, info["owner"], None, current[OWNER], undo=True)
             steps.reverse()
         for key, item in steps:
             actual = current[key]
@@ -699,7 +745,7 @@ class Transaction(Targets):
                 ids = state["identities"] if state else {}
                 if (new["area"] != self.name or new["owner"] != "agy-win-opt"
                         or not re.fullmatch("[a-f0-9]{64}", new["release"])
-                        or files.get(POINTER) != sha(data({"release": new["release"]}))
+                        or not valid_pointer(new)
                         or not any(k.startswith("releases/" + new["release"] + "/") for k in files)
                         or new["identities"] != {k: v for k, v in ids.items() if k in files}):
                     raise Corrupt("游离事务初始清单损坏")
@@ -727,7 +773,7 @@ class Transaction(Targets):
                     state=State.ACTIVE if state else State.EMPTY)
 
     def rollback(self, recover=False, tx=None):
-        with serialized(self.base):
+        with serialized(self.base), lease(self.host, writing=True):
             if recover:
                 if tx is not None:
                     raise ValueError("Recover 不接受事务标识")
@@ -812,7 +858,7 @@ class Host(Transaction):
             path = self.integration
         elif item in (GEMINI + "rules", GEMINI + "skills", SKILL) or item.startswith(SKILL + "/"):
             path = self.integration / item[len(GEMINI):]
-        elif re.fullmatch(r"releases(?:/[a-f0-9]{64}(?:/.+)?)?", item):
+        elif item == "bindings" or re.fullmatch(r"releases(?:/[a-f0-9]{64}(?:/.+)?)?", item):
             path = self.host / item
         else:
             raise Corrupt("宿主目录记录越界")
@@ -826,7 +872,7 @@ class Host(Transaction):
             directory_id(path, path)
         return super().pending_id(recovering=recovering)
 
-    def payload(self, source):
+    def payload(self, source, snapshot=None):
         flags = sys.flags
         if sys.version_info[:2] != (3, 14) or not (
             flags.isolated and flags.no_site and flags.dont_write_bytecode and flags.utf8_mode
@@ -835,7 +881,7 @@ class Host(Transaction):
         exe = Path(sys.executable)
         if not checked(exe, exe.parent).is_file():
             raise ValueError("解释器路径无效")
-        return super().payload(source)
+        return super().payload(source, snapshot)
 
 
 class Parser(argparse.ArgumentParser):
@@ -848,12 +894,14 @@ def main(argv):
     parser.add_argument(
         "action",
         choices=("Plan", "Apply", "Uninstall", "Rollback", "Recover", "Verify", "Doctor",
-                 "RunsPlan", "RunsPrune"),
+                 "RunsPlan", "RunsPrune", "Discover", "RebindPlan", "RebindApply"),
     )
     roots = parser.add_mutually_exclusive_group()
     roots.add_argument("--area")
     roots.add_argument("--host", action="store_true")
     roots.add_argument("--host-plan", action="store_true")
+    parser.add_argument("--tool", action="append")
+    parser.add_argument("--tools-json")
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--plan-id")
     parser.add_argument("--transaction")
@@ -863,6 +911,11 @@ def main(argv):
     parser.add_argument("--run-id")
     args = parser.parse_args(argv)
     runs = args.action in ("RunsPlan", "RunsPrune")
+    rebind = args.action in ("RebindPlan", "RebindApply")
+    if (args.tool or args.tools_json is not None) and (
+        args.uninstall or args.action not in ("Discover", "Plan", "Apply") and not rebind
+    ):
+        raise ValueError("当前操作不接受工具覆盖")
     if (
         (not runs and (args.expired or args.project is not None or args.run_id is not None))
         or (args.quick and args.action != "Doctor")
@@ -870,7 +923,7 @@ def main(argv):
         or (args.transaction is not None and args.action != "Rollback")
         or args.uninstall
         and args.action != "Plan"
-        or (args.plan_id is not None) != (args.action in ("Apply", "Uninstall", "RunsPrune"))
+        or (args.plan_id is not None) != (args.action in ("Apply", "RebindApply", "Uninstall", "RunsPrune"))
     ):
         raise ValueError("操作与参数不匹配")
     if args.action == "Doctor" and not args.host:
@@ -878,14 +931,17 @@ def main(argv):
 
         return doctor(args.quick, args.area)
     box = Host() if args.host or args.host_plan else Sandbox(args.area)
+    explicit = bindings.overrides(args.tool, args.tools_json)
+    if args.action == "Discover":
+        return dict(bindings.discover(explicit), area=box.name, sourceSha256=fingerprint(inventory()))
     if runs:
         from .store import manage_runs
 
         return manage_runs(box.base, args)
     with serialized(box.base):
         try:
-            if args.action == "Plan":
-                plan = box.prepare(args.uninstall)[0]
+            if args.action in ("Plan", "RebindPlan"):
+                plan = box.prepare(args.uninstall, explicit=explicit, rebind=rebind)[0]
                 return dict(plan, readOnly=True) if isinstance(box, Host) else plan
             if args.action == "Doctor":
                 from .doctor import managed_doctor
@@ -899,8 +955,8 @@ def main(argv):
                     ),
                     "state": state,
                 }
-            if args.action in ("Apply", "Uninstall"):
-                return box.commit(args.plan_id, args.action == "Uninstall")
+            if args.action in ("Apply", "RebindApply", "Uninstall"):
+                return box.commit(args.plan_id, args.action == "Uninstall", explicit=explicit, rebind=rebind)
             return box.rollback(args.action == "Recover", args.transaction)
         except (OSError, ValueError, TypeError, KeyError) as exc:
             state = box.diagnose()

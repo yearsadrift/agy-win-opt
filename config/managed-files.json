@@ -1,5 +1,6 @@
 {
   "schema": 2,
+  "launcher": "src/agywin/d.ps1",
   "entry": "agywin.py",
   "skill": "gemini/config/skills/agy-windows/SKILL.md",
   "owner": "agy-win-opt",

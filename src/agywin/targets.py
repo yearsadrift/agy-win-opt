@@ -1,16 +1,25 @@
 """逻辑清单与物理双根的映射。宿主路径不接受命令行覆盖。"""
 
+import json
 import re
 import stat
-import sys
 
+from . import bindings
 from .common import LOCAL, ROOT, checked, config, contents, data, profile_dir, sha, stat_or_none
-from .managed_io import Conflict, Corrupt, directory_id, read_file
+from .managed_io import Conflict, Corrupt, directory_id, lease_name, read_file
 
 GEMINI = "gemini/config/"
 RULE = GEMINI + "rules/agy-windows.md"
 SKILL = GEMINI + "skills/agy-windows"
 POINTER = "active.json"
+LAUNCHER = "d.ps1"
+
+
+def render_launcher(template, root, control):
+    return (template.decode("utf-8")
+            .replace("@LEASE@", lease_name(root))
+            .replace("@CONTROL@", str(control).replace("'", "''"))
+            .encode("utf-8"))
 
 
 def inventory(source=ROOT):
@@ -40,7 +49,10 @@ def fingerprint(blobs):
 
 
 def order(key):
-    return (2 if key == POINTER else int(key.startswith(GEMINI)), key)
+    rank = 4 if key == POINTER else 3 if key == LAUNCHER else (
+        2 if key.startswith(GEMINI) else 1 if key.startswith("bindings/") else 0
+    )
+    return rank, key
 
 
 def delta(previous, new):
@@ -68,7 +80,7 @@ class Targets:
     def target(self, key):
         if not re.fullmatch(
             r"(?:releases/[a-f0-9]{64}/.+|gemini/config/(?:rules/agy-windows\.md|"
-            r"skills/agy-windows/.+)|active\.json)",
+            r"skills/agy-windows/.+)|bindings/[a-f0-9]{64}\.json|d\.ps1|active\.json)",
             key,
         ):
             raise Corrupt("清单目标无效")
@@ -89,7 +101,7 @@ class Targets:
         )[0]
 
     def reserved(self):
-        # 只枚举项目独占的两个子树。其他规则、技能和配置完全不参与清理。
+        # 只枚举项目独占的子树。其他规则、技能和配置完全不参与清理。
         def walk(path, base, key):
             s = stat_or_none(checked(path, base))
             if s is None:
@@ -101,15 +113,20 @@ class Targets:
             else:
                 yield key
 
-        yield from walk(self.host / "releases", self.host, "releases")
+        for tree in ("releases", "bindings"):
+            yield from walk(self.host / tree, self.host, tree)
         yield from walk(
             self.integration / "skills/agy-windows", self.integration, SKILL
         )
-        for key in (POINTER, RULE):
+        for key in (POINTER, RULE, LAUNCHER):
             if stat_or_none(self.target(key)) is not None:
                 yield key
 
-    def payload(self, source):
+    def payload(self, source, snapshot=None):
+        if snapshot is None:
+            snapshot = bindings.snapshot({})
+        binding = sha(snapshot)
+        python = json.loads(snapshot)["tools"]["python"]["resolvedPath"]
         policy = config("managed-files")
         blobs = inventory(source)
         version = fingerprint(blobs)
@@ -123,25 +140,40 @@ class Targets:
         text = payload[skill].decode("utf-8")
         for token, path in (
             ("@AGYWIN_ENTRY@", self.target(entry)),
-            ("@PYTHON_EXE@", sys.executable),
+            ("@PYTHON_EXE@", python),
         ):
             if text.count(token) != 1:
                 raise Corrupt("Skill 入口模板无效")
             text = text.replace(token, str(path).replace("'", "''"))
         payload[skill] = text.encode("utf-8")
-        payload[POINTER] = data({"release": version})
+        template = blobs.get(policy["launcher"])
+        if template is None:
+            template = contents(ROOT / policy["launcher"])
+        payload[LAUNCHER] = render_launcher(template, self.host, self.state)
+        payload[f"bindings/{binding}.json"] = snapshot
+        payload[POINTER] = data({"release": version, "binding": binding})
         return version, payload
 
-    def plan(self, old, uninstall, source):
+    def plan(self, old, uninstall, source, *, explicit=None, rebind=False):
         previous = old["files"] if old else {}
+        binding = None
+        if rebind and (uninstall or not old or "binding" not in old):
+            raise ValueError("Rebind 需要带工具锁的活动发行")
         if uninstall:
             version, payload, new = None, {}, {}
         else:
-            version, payload = self.payload(source)
-            new = {k: v for k, v in previous.items() if k.startswith("releases/")}
+            prior = bindings.load(self.host, old["release"])[1] if old and "binding" in old else None
+            snapshot = bindings.snapshot(explicit or {}, prior, rebind=rebind)
+            binding = sha(snapshot)
+            if rebind:
+                source = checked("releases/" + old["release"], self.host)
+            version, payload = self.payload(source, snapshot)
+            if rebind and version != old["release"]:
+                raise Corrupt("Rebind 不能切换发行")
+            new = {k: v for k, v in previous.items() if k.startswith(("releases/", "bindings/"))}
             for k, blob in payload.items():
                 value = sha(blob)
-                if k.startswith("releases/") and k in previous and previous[k] != value:
+                if k.startswith(("releases/", "bindings/")) and k in previous and previous[k] != value:
                     raise Corrupt("禁止改写不可变发行")
                 new[k] = value
         changes = delta(previous, new)
@@ -164,7 +196,11 @@ class Targets:
             roots=dict(release=str(self.host), integration=str(self.integration)),
             before=sha(data(old)) if old else None,
             release=version,
-            action="Uninstall" if uninstall else "Apply",
+            sourceSha256=version,
+            bindingId=binding,
+            tools=json.loads(snapshot)["tools"] if binding else {},
+            launcher=str(self.target(LAUNCHER)),
+            action="Uninstall" if uninstall else "RebindApply" if rebind else "Apply",
             changes=changes,
         )
         plan["planId"] = sha(data(plan))

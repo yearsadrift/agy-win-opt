@@ -4,7 +4,7 @@ import hashlib
 import math
 import sys
 
-from .common import DEFAULTS, area, contents, open_file, project_id, project_path, send, workspace
+from .common import DEFAULTS, INSTALLED, area, contents, open_file, project_id, project_path, send, workspace
 from .encoding import ENCODINGS, inspect, inspect_handle, read, read_handle
 
 
@@ -115,38 +115,12 @@ def show(args):
 def main(argv=None):
     args = parser().parse_args(argv)
     try:
-        if args.command == "doctor":
-            from .doctor import doctor
+        if INSTALLED and args.command != "doctor":
+            from .bindings import running
 
-            report = doctor(args.quick, args.area)
-            send(report)
-            return 1 if report["status"] in ("FAIL", "UNKNOWN") else 0
-        args.work = workspace(args.workspace)
-        args.project = project_id(args.work)
-        if args.command in ("inspect", "read"):
-            args.path = project_path(args.path, args.work)
-        if args.command == "inspect":
-            send(inspect(args.path, args.encoding, base=args.work))
-        elif args.command == "read":
-            read(args.path, sys.stdout.buffer, args.encoding, args.raw, args.lines, base=args.work)
-        elif args.command == "run":
-            from .runner import execute
-
-            from .store import limits
-
-            limits(args.max_bytes, args.hours)
-            if args.pipeline:
-                if args.argv:
-                    raise ValueError("管道清单与命令行互斥")
-                stages = json.loads(contents(project_path(args.pipeline, args.work), args.work))
-            elif args.argv[:1] == ["--"]:
-                stages = [args.argv[1:]]
-            else:
-                raise ValueError("命令前需要 --")
-            return execute(args, stages)
-        elif args.command == "show":
-            return show(args)
-        return 0
+            with running():
+                return dispatch(args)
+        return dispatch(args)
     except (ValueError, OSError, RuntimeError, KeyError) as exc:
         if sys.stderr:
             send(
@@ -158,3 +132,38 @@ def main(argv=None):
                 sys.stderr.buffer,
             )
         return 125
+
+
+def dispatch(args):
+    if args.command == "doctor":
+        from .doctor import doctor
+
+        report = doctor(args.quick, args.area)
+        send(report)
+        return 1 if report["status"] in ("FAIL", "UNKNOWN") else 0
+    args.work = workspace(args.workspace)
+    args.project = project_id(args.work)
+    if args.command in ("inspect", "read"):
+        args.path = project_path(args.path, args.work)
+    if args.command == "inspect":
+        send(inspect(args.path, args.encoding, base=args.work))
+    elif args.command == "read":
+        read(args.path, sys.stdout.buffer, args.encoding, args.raw, args.lines, base=args.work)
+    elif args.command == "run":
+        from .runner import execute
+
+        from .store import limits
+
+        limits(args.max_bytes, args.hours)
+        if args.pipeline:
+            if args.argv:
+                raise ValueError("管道清单与命令行互斥")
+            stages = json.loads(contents(project_path(args.pipeline, args.work), args.work))
+        elif args.argv[:1] == ["--"]:
+            stages = [args.argv[1:]]
+        else:
+            raise ValueError("命令前需要 --")
+        return execute(args, stages)
+    elif args.command == "show":
+        return show(args)
+    return 0

@@ -6,27 +6,47 @@
 
 | 目标 | 发行与运行区 | 集成与控制区 |
 |---|---|---|
-| `-HostTarget` | `%LOCALAPPDATA%\AgyWin` 下的 `releases\<sha256>`、`active.json`、`runs` | `~\.gemini\config` 下的 `rules\agy-windows.md` 和 `skills\agy-windows\**`。控制区在 `AgyWin\control`。 |
-| `-Sandbox <name>` | 仓库 `.sandbox\<name>\host` 下的发行和指针，运行记录在同级 `runs` | `host\gemini\config` 与 `.sandbox\<name>\control`。测试也支持分离双根。 |
+| `-HostTarget` | `%LOCALAPPDATA%\AgyWin` 下的 `releases\<sha256>`、`bindings\<bindingId>.json`、`d.ps1`、`active.json`、`runs` | `~\.gemini\config` 下的 `rules\agy-windows.md` 和 `skills\agy-windows\**`。控制区在 `AgyWin\control`。 |
+| `-Sandbox <name>` | 仓库 `.sandbox\<name>\host` 下的发行、绑定、短入口和指针。安装入口写 `host\runs`，源码 `--area` 写沙箱根的 `runs` | `host\gemini\config` 与 `.sandbox\<name>\control`。测试也支持分离双根。 |
 
-沙箱名仅允许小写字母、数字、短横线和下划线，首位只能是字母或数字，最长 49 位。管理命令从仓库执行。`management/admin.py` 和兼容入口 `management/manage.py` 接受 `Plan|Apply|Verify|Doctor|Rollback|Recover|Uninstall`，目标选 `--host` 或 `--area <name>`。`Plan --host-plan` 兼容旧只读预演，`Plan.ps1 -HostPlan` 是 `-HostTarget` 的别名。
+沙箱名仅允许小写字母、数字、短横线和下划线，首位只能是字母或数字，最长 49 位。管理命令从仓库执行。`management/admin.py` 和兼容入口 `management/manage.py` 接受 `Discover|Plan|Apply|RebindPlan|RebindApply|Verify|Doctor|Rollback|Recover|Uninstall`，目标选 `--host` 或 `--area <name>`。`Plan --host-plan` 兼容旧只读预演，`Plan.ps1 -HostPlan` 是 `-HostTarget` 的别名。
 
-宿主模式及所有 Doctor 默认从仓库 `config/tool-policy.json` 读取固定 Python，其余沙箱命令保留 PythonCore 3.14 注册项与 PATH 发现。可用 `-PythonExe` 指定受信任的本地解释器绝对路径，脚本检查 3.14 和 `-I -B -S -X utf8` 实际标志。管理命令输出单条 JSON，检查 `$LASTEXITCODE` 后再使用字段。PowerShell 参数绑定错误发生在脚本执行前。
+引导优先采用可信的 `-PythonExe`。宿主已安装时核对指针、当前归属、绑定快照与 Python 摘要。无有效绑定时只查 PythonCore 3.14 注册项，无法定位或解释器内容漂移时请显式传入可信路径。沙箱默认查 PythonCore 3.14。脚本实测隔离参数，启动管理器的解释器也是初装与重绑的默认 Python。管理命令输出单条 JSON，检查 `$LASTEXITCODE` 后再使用字段。PowerShell 参数绑定错误发生在脚本执行前。
+
+## 发现与重绑定
+
+`Discover` 只读检查显式路径、当前解释器、PythonCore、系统目录、Program Files 和已知 WinGet 位置。输出所有候选、来源、最终路径、文件身份和摘要，另列 `missingCore`、`missingOptional`。PATH 中的 `path_candidate` 仅供审阅。不会运行候选程序。确认可信后，按需用可重复的 `--tool name=绝对路径` 或 `--tools-json 文件` 选择。JSON 是逻辑名到路径的对象，可用 `null` 排除可选项。避免重复声明同一项。PowerShell 对应 `-Tool` 字符串数组、`-ToolsJson`。Plan 与 Apply 必须使用同一组参数。
+
+```powershell
+$py = Read-Host '可信 Python 3.14 的绝对路径'
+$admin = @('-I','-B','-S','-X','utf8','management/admin.py')
+$target = @('--area','demo01')
+& $py @admin Discover @target
+# 对已安装的沙箱，在升级工具后单独预演
+$r = & $py @admin RebindPlan @target | ConvertFrom-Json
+if ($LASTEXITCODE -or !$r.planId) { throw 'RebindPlan failed' }
+$r | Select-Object sourceSha256,bindingId,tools,changes
+# 核对新身份后执行
+& $py @admin RebindApply @target --plan-id $r.planId
+```
+
+`Plan.ps1 -Rebind` 和 `Apply.ps1 -Rebind` 分别对应这两个命令。普通 Apply 拒绝重绑定计划。重绑定读取已安装发行，重新取证，迁移路径可显式覆盖。原锁与发行保持可用作回滚凭据。若 Python 路径改变，会同步渲染受管 Skill 示例。回滚只恢复旧锁及集成文件，不降级外部软件。旧二进制尚未恢复时 Doctor 和调用仍报告 `TOOL_DRIFT`。Verify 检查受管事务本身。
 
 ## 宿主操作 SOP
 
 以下写命令供独立验收后的宿主侧使用。安装前先结束使用本工具的任务，核对当前账户、计划根、变更列表和发行指纹。升级同样从新源码重新 Plan。若 Verify 显示未完成事务，先按下文处理。
 
 ```powershell
-Set-Location -LiteralPath 'D:\Agent\agy-win-opt'
-$py = 'E:\c6_python\python.exe'
+# 从仓库根执行
+$py = Read-Host '可信 Python 3.14 的绝对路径'
+.\management\Discover.ps1 -HostTarget -PythonExe $py
 .\management\Doctor.ps1 -HostTarget -Quick -PythonExe $py
 if ($LASTEXITCODE) { throw 'Doctor failed' }
 .\management\Verify.ps1 -HostTarget -PythonExe $py
 if ($LASTEXITCODE) { throw 'Verify failed' }
 $p = .\management\Plan.ps1 -HostTarget -PythonExe $py | ConvertFrom-Json
 if ($LASTEXITCODE -or !$p.planId) { throw 'Plan failed' }
-$p | Select-Object state,roots,release,planId
+$p | Select-Object state,roots,sourceSha256,bindingId,launcher,tools,planId
 $p.changes
 ```
 
@@ -108,12 +128,18 @@ $tx = .\management\Apply.ps1 -Sandbox $s -PlanId $p.planId | ConvertFrom-Json
 
 ## 写入和恢复顺序
 
-1. Plan、Verify 和所有写操作按目标根共用 Windows 命名互斥量。Plan 不建目录。Apply 在锁内按目标根、操作、原归属摘要、版本和变更重算计划。源码或目标变化时需重新预演。
+1. Plan、Verify 和所有写操作按目标根共用 Windows 命名互斥量。Plan 不建目录。Apply 在锁内按目标根、操作、原归属摘要、版本和变更重算计划。`sourceSha256` 仅由发行清单的文件名及字节决定，`bindingId` 为规范化工具快照 JSON 的 SHA-256。计划覆盖二者。在锁内重算并比对 planId 后持有已复核的程序读句柄，工具被替换时拒绝使用原计划。
 2. 完整验证历史链，检测重复事务，最多 128 层。核对操作集、旧清单、原文件身份和 Base64 备份摘要。写入带 SHA-256 的事务归档，再独占发布 pending.json。控制区保留已关闭的审计记录。
 3. 按 create、replace、delete 记录原值、预期摘要、开始、发布凭据和完成状态。文件在目标同目录独占暂存、flush、fsync、校验，发布前持久化真实卷序列号、128 位 FileId、摘要和安全描述符摘要。新文件使用 Windows 拒绝覆盖的 rename，替换前复核旧凭据后使用 replace。删除同样复核旧凭据。目录逐级独占创建，只有 mkdir 成功并记录实际身份才有清理权。
-4. 先完成并复核 releases/<SHA256> 的文件，再发布 gemini/config 下的规则和 Skill。集成 SKILL.md 中的 `@PYTHON_EXE@` 和 `@AGYWIN_ENTRY@` 分别替换为已验证的解释器和发行入口绝对路径，PowerShell 单引号按字面量转义，入口固定指向该发行的 agywin.py。最后逐文件原子切换 active.json 和 control/ownership.json。旧版本保留以便回滚。卸载按相反顺序撤下受管目标。
+4. 按 `releases/<sourceSha256>/**`、`bindings/<bindingId>.json`、`gemini/config/**`、`d.ps1`、`active.json`、`control/ownership.json` 发布。集成 Skill 模板的 `@PYTHON_EXE@`、`@AGYWIN_ENTRY@` 分别渲染为锁定的解释器与发行入口。短入口模板只绑定控制目录与租约名，每次从活动指针读取发行和锁。旧发行、旧绑定保留在清单中。卸载和撤下新建目标按逆序进行，恢复前驱时最后写入更新了实际文件身份的归属。
 5. 恢复先全量比对受影响和未变更的目标、当前事务及完整前驱链的目录与暂存凭据，通过后才开始逆向写入。控制区只接受当前事务按方向推导且具有已记录身份的暂存。恢复字节经重新发布会获得新身份，保留原步骤证据并更新前驱的有效归属凭据。若在创建暂存文件或目录后、记录身份前中断，不能从相同内容或路径推定来源，按冲突处理。
 6. 卸载和回滚进入 CLEANUP_PENDING 后只移除身份匹配的空目录。已清理的目录可跳过，外部预建目录和非空目录保留。终验允许当前 pending 存在，复查实际目标、归属与完整历史，最后核对标记身份并删除 pending。终验失败仍可 Recover。
+
+## 运行租约与 v0.1.1 迁移
+
+短入口和安装版执行器通过按受管根命名的 Windows 事件共享读租约。写操作在管理互斥量内声明写入并检查读者，读者先声明再检查写者。运行中写操作返回 `ACTIVE_LEASE`，不发布 pending。维护中启动返回 `TRANSACTION_PENDING`。进程退出自动释放内核句柄，控制目录无租约文件。高频路径只核对当前状态，不遍历历史。
+
+v0.1.1 的 schema 2 单字段指针和 `control/transactions` 归档可直接验证。用新版 Plan / Apply 升级，原发行和前驱链保留。新版同样使用 schema 2，含绑定的事务另存于控制目录同级的 `binding-transactions`，避免旧管理器按旧格式解析已关闭的新事务。新版在两个目录核对整条链并拒绝重复 ID。回滚到旧版时撤下新入口和绑定，清理本次创建的空目录，恢复旧指针和 Skill 字节。重新发布会生成新 FileId，归属及前驱 live 凭据随之更新。此时可用 v0.1.1 Verify 验证。新旧归档均留存供审计。
 
 ## 运行存证管理
 
@@ -133,6 +159,6 @@ $plan | Select-Object projects,matches,skipped,releaseBytes
 
 ## 边界
 
-支持本机普通文件。拒绝重解析点、硬链接、附加数据流、只读、隐藏、系统、压缩、稀疏、加密等非允许属性。所有者、主组或 DACL 漂移会阻止覆盖。受管规则文件、专属 Skill 子树及 releases 子树为保留范围，发现无归属文件时保留现场。
+支持本机普通文件。拒绝重解析点、硬链接、附加数据流、只读、隐藏、系统、压缩、稀疏、加密等非允许属性。所有者、主组或 DACL 漂移会阻止覆盖。受管规则文件、专属 Skill 子树、releases 和 bindings 子树、d.ps1 与活动指针为保留范围，发现无归属文件时保留现场。
 
 每个文件独立原子发布，跨文件一致性由事务恢复提供。测试使用双根模拟和进程硬退出，未模拟物理断电、真实跨卷部署或恶意进程实时交换路径。归档摘要用于检测损坏，不能抵御能同步重写归档与目标的攻击者。宿主侧仍需实机验证卷能力、特殊权限、安全审计信息和应用配置重载。

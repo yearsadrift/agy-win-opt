@@ -1,6 +1,7 @@
 """安装、项目、运行状态和集成各自授权，禁止从项目查找策略。"""
 
 import _winapi as win
+from collections.abc import Mapping
 import ctypes as ct
 from ctypes import wintypes as wt
 import hashlib
@@ -229,7 +230,33 @@ def config(name):
 
 
 DEFAULTS = config("defaults")
-TOOLS = {k: Path(v.format(local=LOCAL)) for k, v in config("tool-policy").items()}
+
+
+class ToolPaths(Mapping[str, Path]):
+    """旧接口仍提供可用路径，解析和校验延迟到访问时。"""
+
+    def __getitem__(self, name):
+        from .bindings import TOOLS, resolve_tool
+
+        if name not in TOOLS:
+            raise KeyError(name)
+        return resolve_tool(name)
+
+    def __iter__(self):
+        from .bindings import TOOLS, candidates, runtime_tools
+
+        if INSTALLED:
+            yield from runtime_tools()
+        else:
+            for name in TOOLS:
+                if next(candidates(name, {}), None):
+                    yield name
+
+    def __len__(self):
+        return sum(1 for _ in self)
+
+
+TOOLS = ToolPaths()
 
 
 def area(name):
@@ -267,7 +294,7 @@ def project_path(path, work):
         raise ValueError("运行状态不属于项目输入")
     if p.is_relative_to(AREA_ROOT):
         parts = p.relative_to(AREA_ROOT).parts
-        if len(parts) >= 2 and parts[1].lower() in ("runs", "control", "host"):
+        if len(parts) >= 2 and parts[1].lower() in ("runs", "control", "host", "binding-transactions"):
             raise ValueError("沙箱受管目录不属于项目输入")
     return p
 

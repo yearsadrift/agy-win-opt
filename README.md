@@ -4,10 +4,10 @@
 
 <p>
   <a href="https://yearsadrift.github.io/agy-win-opt/"><img src="https://img.shields.io/badge/Docs_%26_Showcase-GitHub_Pages-38bdf8?style=for-the-badge&logo=githubpages&logoColor=white" alt="GitHub Pages" /></a>
-  <img src="https://img.shields.io/badge/Version-v0.1.0-6366f1?style=for-the-badge" alt="Version v0.1.0" />
+  <img src="https://img.shields.io/badge/Version-v0.2.0-6366f1?style=for-the-badge" alt="Version v0.2.0" />
   <img src="https://img.shields.io/badge/Platform-Windows_11_%2B_pwsh_7.4%2B-0284c7?style=for-the-badge&logo=powershell&logoColor=white" alt="Windows 11 + pwsh 7.4+" />
-  <img src="https://img.shields.io/badge/Python-3.14%2B_(0_Deps)-10b981?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.14+ 0 Deps" />
-  <img src="https://img.shields.io/badge/Offline_Tests-156%2F156_Pass-22c55e?style=for-the-badge" alt="156/156 Tests Pass" />
+  <img src="https://img.shields.io/badge/Python-3.14_(0_Deps)-10b981?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.14 0 Deps" />
+  <img src="https://img.shields.io/badge/Offline_Tests-218%2F218_Pass-22c55e?style=for-the-badge" alt="218/218 Tests Pass" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
@@ -63,7 +63,7 @@
 | **32 MiB 变体日志** (`varied`, 加固后) | **58.87 MiB/s** / **47.74 MiB/s** | **25.3 MiB** / **32.5 MiB** | **99.98%** | 逐行变动任务 ID 依然保真 |
 | **20.97 MiB 超大日志** (>16 MiB 对比) | `1.73s` 流式完成，输出 `2,431 B` | 有界流式处理 | **99.9884%** | 旧版 `agy-distill.exe` 在 >16 MiB 触发旁路（0% 压缩） |
 | **30s 孙进程超时清理** (`--timeout 2`) | 准时返回退出码 `124` | — | — | `terminationConfirmed=true`，孙进程确认死亡 |
-| **离线验收矩阵** (`tests/suite.py`) | `221.65s` 独立复跑 | — | — | **156 / 156 通过**（0 fail / 0 error / 0 skip），Ruff & mypy 全绿 |
+| **早期离线验收矩阵** (`tests/suite.py`) | `221.65s` 独立复跑 | — | — | **156 / 156 通过**（0 fail / 0 error / 0 skip），Ruff & mypy 全绿 |
 
 ### 2. 真实 `agy 1.6.5` 50 次配对消融（vs 裸基线 & 旧版 `agy-cli-opt v0.2.6`）
 
@@ -88,9 +88,9 @@
 ```text
 请帮我在当前 Windows 电脑上安全安装并验证 agy-win-opt（仓库：https://github.com/yearsadrift/agy-win-opt ）。
 请严格遵守“零全局污染、先预演后落盘、遇冲突停止并汇报”的原则：
-1. 环境预检（只读）：确认 Windows + PowerShell 7.4+（pwsh），定位本机 Python 3.14 路径并验证 `-I -B -S -X utf8` 隔离模式；检查 git 与 rg。
-2. 克隆仓库并检查 config/tool-policy.json：若本机 Python/Node/Git/pwsh 路径与默认配置不同，先列出差异并征求我同意后再调整（或在管理脚本中传入 -PythonExe）。
-3. 离线静态检查与宿主只读预演：运行 `tests/static.py`，然后执行 `Doctor.ps1 -HostTarget -Quick`、`Verify.ps1 -HostTarget` 与 `Plan.ps1 -HostTarget`，向我展示 state、roots、release、planId 与 changes 清单。
+1. 环境预检（只读）：确认 Windows + PowerShell 7.4+（pwsh），定位本机 Python 3.14 路径并验证 `-I -B -S -X utf8` 隔离模式，检查 git 与 cmd。
+2. 克隆仓库后运行 Discover.ps1 -HostTarget -PythonExe $py 核对工具来源和身份。保留 config/tool-policy.json 原样，必要时以 -Tool 或 -ToolsJson 传入受信任的路径。
+3. 离线静态检查与宿主只读预演：运行 `tests/static.py`，然后执行 `Doctor.ps1 -HostTarget -Quick`、`Verify.ps1 -HostTarget` 与 `Plan.ps1 -HostTarget`，向我展示 state、roots、sourceSha256、bindingId、tools、planId 与 changes 清单。
 4. 经我确认后，使用该新鲜 planId 执行 `Apply.ps1 -HostTarget`，再用 `Verify.ps1 -HostTarget` 与 `Doctor.ps1 -HostTarget` 确认 PASS / ACTIVE 且 installedSha256 == sourceSha256，并汇报事务 ID。
 ```
 
@@ -102,27 +102,28 @@
 
 - **操作系统**：Windows 10 / 11
 - **Shell**：PowerShell 7.4+（`pwsh`）
-- **运行时**：CPython **3.14+**（零第三方依赖；标准库即可运行）
-- **工具映射提示**：首次在新机器部署前，请检查 [config/tool-policy.json](config/tool-policy.json) 中固定工具路径（如 `python`、`node`、`git`）是否与本机一致；也可在管理命令中通过 `-PythonExe <路径>` 显式指定 Python 3.14 解释器。
+- **运行时**：CPython **3.14**（零第三方依赖；标准库即可运行）
+- **工具绑定** 需要 Python、pwsh、cmd、Git。可选工具如 node、rg 缺失不阻止安装。使用相同的工具参数预演和部署。工具升级后见[重绑定](docs/transactions.md#发现与重绑定)。
 
 ### 1. 宿主只读预检（零写入）
 
 ```powershell
 git clone https://github.com/yearsadrift/agy-win-opt.git
 Set-Location -LiteralPath '.\agy-win-opt'
-$py = (Get-Command python.exe).Source   # 请替换为本机 Python 3.14 绝对路径
+$py = Read-Host '可信 Python 3.14 的绝对路径'
+.\management\Discover.ps1 -HostTarget -PythonExe $py
 
 .\management\Doctor.ps1 -HostTarget -Quick -PythonExe $py
 .\management\Verify.ps1 -HostTarget -PythonExe $py
 $p = .\management\Plan.ps1 -HostTarget -PythonExe $py | ConvertFrom-Json
-$p | Select-Object state, roots, release, planId
+$p | Select-Object state, roots, sourceSha256, bindingId, tools, launcher, planId
 $p.changes
 ```
 
 ### 2. 确认计划后原子安装 / 升级
 
 ```powershell
-# 源码无改动时 Apply 会幂等返回 NoChange；有改动则自动走同流程升级
+# 发行、绑定与集成都不变时返回 NoChange
 $tx = .\management\Apply.ps1 -HostTarget -PythonExe $py -PlanId $p.planId | ConvertFrom-Json
 $tx
 .\management\Verify.ps1 -HostTarget -PythonExe $py
@@ -144,7 +145,7 @@ $u = .\management\Plan.ps1 -HostTarget -Uninstall -PythonExe $py | ConvertFrom-J
 .\management\Verify.ps1 -HostTarget -PythonExe $py
 ```
 
-### 4. 零风险沙箱演练（不触碰真实宿主）
+### 4. 沙箱演练（不触碰真实宿主）
 
 ```powershell
 $p  = .\management\Plan.ps1 -Sandbox demo01 -PythonExe $py | ConvertFrom-Json
@@ -160,11 +161,16 @@ $tx = .\management\Apply.ps1 -Sandbox demo01 -PlanId $p.planId -PythonExe $py | 
 
 ## 🧪 跨项目常用命令
 
+在非敏感项目中运行单次构建，可直接用 `& "$env:LOCALAPPDATA\AgyWin\d.ps1" python build.py`。保留原始双流存证。需要指定执行选项或补读时使用完整入口。
+
 部署完成后，Skill 模板中的 `@PYTHON_EXE@` 与 `@AGYWIN_ENTRY@` 会自动绑定为当前发行的不可变入口；也可在任意获准项目目录下通过 `active.json` 动态定位：
 
 ```powershell
 $root    = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AgyWin'
-$version = (Get-Content -Raw -LiteralPath (Join-Path $root 'active.json') | ConvertFrom-Json).release
+$active  = Get-Content -Raw -LiteralPath (Join-Path $root 'active.json') | ConvertFrom-Json
+$version = $active.release
+$lock    = Get-Content -Raw -LiteralPath "$root\bindings\$($active.binding).json" | ConvertFrom-Json
+$py      = $lock.tools.python.resolvedPath
 $entry   = Join-Path $root "releases\$version\agywin.py"
 $aw      = @('-I', '-B', '-S', '-X', 'utf8', $entry, '--workspace', (Get-Location).ProviderPath)
 
@@ -204,7 +210,7 @@ flowchart LR
 
     subgraph ReleaseRoot["发行与运行根 (%LOCALAPPDATA%\AgyWin)"]
         REL["releases/&lt;sha256&gt;/<br/>不可变代码与配置"]
-        ACT["active.json<br/>活动版本指针"]
+        ACT["active.json<br/>活动发行与工具绑定 · d.ps1"]
         CTL["control/<br/>ownership · pending · transactions"]
         RUN["runs/&lt;run_id&gt;/<br/>项目隔离双流日志 (<=1 GiB)"]
     end

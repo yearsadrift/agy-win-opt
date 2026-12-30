@@ -6,6 +6,7 @@ import re
 import subprocess as sp
 import sys
 from typing import Any
+from pathlib import Path
 import winreg
 
 from .common import (
@@ -14,13 +15,17 @@ from .common import (
     area,
     LOCAL,
     TOOLS,
+    ToolPaths,
     checked,
     lexical,
     local,
     open_file,
     stat_or_none,
 )
+from . import bindings
 from .audit import audit
+from .managed_io import read_file, require, lease
+from .targets import LAUNCHER, render_launcher
 from .manage import Sandbox, State, fingerprint, inventory
 
 LM, CU = winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER
@@ -106,7 +111,7 @@ def safe_vars(get):
 
 TIMEOUT = 12
 JSON_LIMIT = 2 * 1024 * 1024
-CORE = {"python", "pwsh", "cmd", "git", "node", "rg"}
+CORE = bindings.CORE
 
 
 def safe_json(path):
@@ -181,6 +186,11 @@ def probes(env):
             actual.update(status="UNKNOWN", error="InvalidOutput")
     actual.pop("out", None)
     result = {"cleanChild": actual}
+    try:
+        node = TOOLS["node"]
+    except bindings.ToolError:
+        install = reg(LM, r"SOFTWARE\Node.js", "InstallPath")
+        node = checked("node.exe", Path(install)) if install else None
     for label, mode in [
         ("pipe", 0),
         ("noWindow", sp.CREATE_NO_WINDOW),
@@ -191,8 +201,8 @@ def probes(env):
             "python": run(py + ["-c", code], env, mode),
             "isolatedUtf8": run(py + ["-I", "-X", "utf8", "-c", code], env, mode),
             "node": run(
-                [str(TOOLS["node"]), "-e", "process.stdout.write('中文😀')"], env, mode
-            ),
+                [str(node), "-e", "process.stdout.write('中文😀')"], env, mode
+            ) if node else dict(status="UNKNOWN", error="MISSING_OPTIONAL"),
             "git": run(
                 [
                     str(TOOLS["git"]),
@@ -276,6 +286,24 @@ def capabilities(env):
     return results
 
 
+def check_binding(root, release):
+    key, tools = bindings.load(root, release)
+    control = bindings.control_root(root)
+    if stat_or_none(checked("pending.json", control)):
+        raise ValueError("TRANSACTION_PENDING")
+    _, raw = read_file(control / "ownership.json", control)
+    owner = json.loads(raw)
+    launcher = require(root / LAUNCHER, owner["identities"][LAUNCHER], root)
+    template = root / "releases" / release / "src/agywin/d.ps1"
+    if launcher != render_launcher(read_file(template, root)[1], root, control):
+        raise ValueError("d.ps1 漂移")
+    for name, row in tools.items():
+        with bindings.verified(name, row):
+            pass
+    return dict(bindingId=key, launcher=str(root / LAUNCHER), verifiedTools=sorted(tools),
+                missingOptional=sorted(bindings.TOOLS.keys() - tools.keys()))
+
+
 def managed_doctor(box, quick):
     """宿主管理只读授权的两个根。完整模式再重算活动发行指纹。"""
     state = box.diagnose()
@@ -290,8 +318,14 @@ def managed_doctor(box, quick):
         integrity=dict(sourceSha256=fingerprint(inventory())),
     )
     if state == State.ACTIVE:
-        release = box.ownership()["release"]
+        owner = box.ownership()
+        release = owner["release"]
         report["integrity"]["release"] = release
+        if "binding" in owner:
+            try:
+                report["integrity"].update(check_binding(box.host, release))
+            except (ValueError, KeyError, OSError, TypeError) as exc:
+                report.update(status="FAIL", message=str(exc))
         if not quick:
             actual = fingerprint(inventory(checked("releases/" + release, box.host)))
             report["integrity"]["installedSha256"] = actual
@@ -309,6 +343,8 @@ def doctor(quick=False, sandbox=None):
                 state = box.verify()
                 integrity = dict(sandbox="verified" if state else "empty",
                                  sourceSha256=fingerprint(inventory()))
+                if state and "binding" in state:
+                    integrity.update(check_binding(box.host, state["release"]))
                 if state and not quick:
                     release = state["release"]
                     actual = fingerprint(inventory(checked("releases/" + release, box.host)))
@@ -321,7 +357,12 @@ def doctor(quick=False, sandbox=None):
                 return dict(status="FAIL", integrity=dict(error=str(exc)))
         if INSTALLED:
             # 独立入口不依赖源码树、管理脚本、宿主配置或当前项目内的策略。
-            actual = fingerprint(inventory())
+            try:
+                with lease(bindings.STATE_ROOT):
+                    integrity = check_binding(bindings.STATE_ROOT, ROOT.name)
+                    actual = fingerprint(inventory())
+            except (ValueError, KeyError, OSError, TypeError) as exc:
+                return dict(status="FAIL", mode="installed", message=str(exc))
             storage = area(sandbox)
             checked("runs", storage)
             return dict(
@@ -330,7 +371,7 @@ def doctor(quick=False, sandbox=None):
                 activeProbes={"enabled": False},
                 budget=audit(),
                 integrity=dict(installedSha256=actual, installRoot=str(ROOT),
-                               stateRoot=str(storage)),
+                               stateRoot=str(storage), **integrity),
             )
         return report_host(quick)
     except (OSError, TypeError, ValueError, KeyError) as exc:
@@ -362,6 +403,10 @@ def report_host(quick):
             path=str(path), available=present, core=name in CORE
         )
         if present is False:
+            report["missingCore" if name in CORE else "missingOptional"].append(name)
+    if isinstance(TOOLS, ToolPaths):
+        for name in bindings.TOOLS.keys() - report["tools"].keys():
+            report["tools"][name] = dict(path=None, available=False, core=name in CORE)
             report["missingCore" if name in CORE else "missingOptional"].append(name)
     for name, action in (
         ("antigravity", lambda: agy_surface(quick)),
