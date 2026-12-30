@@ -4,6 +4,18 @@
 
 ---
 
+## 2026-12-30 · v0.2.1（Wave 2B 多生态结构化诊断、索引补读、管道强化与冷启动优化）与真机升级
+
+- **实施范围**（提交 `648c611`，共 29 个文件，零常驻规则/Skill 变更、零在线模型消耗）：
+  - **W2-D 多生态结构化诊断**：新增 `src/agywin/parsers/{__init__,generic,python,javascript,native_build,dotnet,jvm}.py`，仅消费脱敏后展示窗，惰性解析 Python/pytest/mypy/ruff、TS/Node/Vite/Webpack/ESLint、Rust/cargo、Go、.NET/MSBuild、C++/MSVC/CMake/Ninja、Java/Maven/Gradle、PowerShell 与 Git/Docker；保留 `firstError` 兼容并新增 `firstDiagnostic`、`rootCause`、`diagnostics` 与全任务 `Budget` 去重/JSON 总预算保护（离线语料正例 32/32、对抗负例 0/32 误报、既有合成根因 6/6，16 段管道 JSON `16,133 B < 16 KiB`）。
+  - **W2-E 多流编码、稀疏索引与并发补读**：新增 [replay.py](../../src/agywin/replay.py)、`run --stream-encoding`、超长行字节/字符偏移与未闭合 ANSI 控制串标记 `terminalSequenceIncomplete`；捕获期流式写出紧凑二进制稀疏索引（32 MiB 仅 `496–512 B`、`0.0015%`，纳入 `managedFiles` 与身份核验，`show` 保持整流 SHA-256 校验后再定位）；新增 `show --around-error`/`--context`/`--bytes`/`--diagnostics` 与 `runs list --limit` 及 `latest` 并发歧义提示。
+  - **W2-F 脚本分级适配、内联管道与结构化退出码**：新增受控 Node CLI 适配器（不放宽通用 `.cmd` 特殊字符拒绝表）、`--pipeline-json` 与 `--pipeline` 清单大小限制；[exit-codes.json](../../config/exit-codes.json) 升级为结构化 `class`/`isFailure` 分类并加固带值选项与 `--` 解析。
+  - **W2-G 按需加载冷启动优化**：按子命令惰性构建解析器与延迟系统查询/模块导入，优化 `Capture` 初始化；[bench.py](../../benchmarks/bench.py) 交错对照 v0.2.0 → v0.2.1：`--help` 降 27.2%、`raw --no-store` 降 11.4%、`diagnostic` 默认降 10.6%、512 条记录初始化降 60.9%（32 MiB 峰值工作集 `≤32.1 MiB`）。同步更新 [execution.md](../execution.md)、[transactions.md](../transactions.md) 与 [acceptance.md](../acceptance.md)。
+- **离线门禁与真机升级验证**：
+  - 独立复跑 `tests/static.py`、`ruff`、`mypy`（22 个源码文件）、`benchmarks/stage4_verify.py`（8/8）及 `tests/suite.py`（**261/261** 通过，`572.27 s`，0 fail / 0 error / 0 skip，原 218 项全保留 + 新增 43 项）。新发行指纹 `cdce44ec8acad4468f6f93ad50c42f43d456fd347bdfebaf8f6a56f8117724b9`。
+  - 真机由 v0.2.0（事务 `108db07c1a6748c8a77cdaf829054c00`）经不带 `-PythonExe`/`-Tool` 的 `Plan -HostTarget`（`planId=7802e097b04366d621744b364a21c3af6095d2630390fa20b217a873f2db0b21`，39 项增量变更，自动沿用 18 项绑定 `4796bebc...`）原子升级至 v0.2.1（新活动事务 `6c9ad4dd0ecb482abb545cb6caf4c75a`），`Verify` 与完整 `Doctor` 均为 `PASS / ACTIVE`。
+  - 外部中文方括号目录跨项目冒烟通过：`d.ps1 python .\boom.py` 精准定位 Python Traceback 根因、`show --diagnostics`/`--around-error`/`--bytes`、`--pipeline-json` 与 `runs list` 全过，冒烟记录经 `RunsPrune` 清理后复验 `Verify` 为 `PASS / ACTIVE` 且 `Plan` 返回 `0 changes`。
+
 ## 2026-12-30 · v0.2.0（Wave 2A 跨机工具锁解耦 + 受管短入口 `d.ps1`）与真机升级
 
 - **实施范围**（提交 `3670c3f`，共 28 个文件，零常驻规则/Skill 变更、零在线模型消耗）：
