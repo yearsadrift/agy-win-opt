@@ -9,10 +9,8 @@ import time
 import uuid
 
 from .bindings import ToolError
-from .common import area, DEFAULTS, open_file, project_path, send
-from .diagnostics import Preview
-from .native import Job, command, identity, semantic, cancel_thread_io
-from .store import Capture, ID
+from .common import area, DEFAULTS, open_file, project_path, send, ID, limits
+from .native import Job, command, identity, classification, contract, cancel_thread_io
 
 
 class Watchdog:
@@ -132,9 +130,9 @@ def describe(states, stages, specs, codes, broken):
         if code is None:
             continue
         exe = specs[i][0]
-        meaning = semantic(stages[i], code, exe)
-        state.update(exited=True, exitCode=code, semantic=meaning)
-        if identity(exe) == "robocopy":
+        meaning, label, failed = classification(stages[i], code, exe)
+        state.update(exited=True, exitCode=code, semantic=meaning, semanticClass=label, isFailure=failed)
+        if stages[i][0].lower().endswith(("robocopy", "robocopy.exe")) and identity(exe) == "robocopy":
             state.update(bitmask=code, copyFailed=code >= 8)
         if i+1 < len(codes) and code and codes[i+1] is not None:
             if code in (109, 232, 0xC000014B) or f"stderr{i+1}" in broken:
@@ -143,8 +141,7 @@ def describe(states, stages, specs, codes, broken):
 
 def problem(states):
     for state in states:
-        if state["semantic"] in {"error", "unknown", "test_failure", "internal_error",
-                                 "interrupted", "usage_error", "no_tests", "max_warnings_exceeded"}:
+        if state.get("isFailure", True):
             return state
     return None
 
@@ -166,6 +163,7 @@ def run(opts, stages, interrupt):
     deadline = start + opts.timeout if opts.timeout else None
     if not isinstance(stages, list) or not 1 <= len(stages) <= 16:
         raise ValueError("管道必须有 1 至 16 个阶段")
+    limits(opts.max_bytes, opts.hours)
     if opts.redact_strict:
         opts.sensitive = True
         opts.mode = "diagnostic"
@@ -192,11 +190,22 @@ def run(opts, stages, interrupt):
     fds: set[int] = set()
     errkeys = [f"stderr{i}" for i in range(1, len(stages))] + ["stderr"]
     sizes = dict.fromkeys(["stdout", *errkeys], 0)
+    encodings = {key: opts.encoding if key == "stdout" else opts.stderr_encoding or opts.encoding
+                 for key in sizes}
+    if opts.stream_encoding:
+        from .encoding import ENCODINGS
+        seen = set()
+        for item in opts.stream_encoding:
+            name, _, encoding = item.partition("=")
+            if name not in sizes or name in seen or encoding not in ("auto", *ENCODINGS):
+                raise ValueError("流不存在、重复或编码无效")
+            encodings[name] = encoding
+            seen.add(name)
     previews: dict[str, Preview] = {}
     failure = None
     tool_error = None
     states = [dict(created=False, resumed=False, exited=False, exitCode=None, jobAssignment=None,
-                   semantic="unknown") for _ in stages]
+                   semantic="unknown", semanticClass="unknown", isFailure=True) for _ in stages]
     capture = None
     storing = not (opts.no_store or opts.sensitive)
     init_error = None
@@ -252,20 +261,29 @@ def run(opts, stages, interrupt):
                             delivery = "drain_timeout"
                             break
                 watch.pressure("delivery", False)
-            elif key in previews:
+            elif not capture and key in previews:
                 previews[key].feed(buf)
 
     codes = []
     try:
         if storing:
+            from .store import Capture
             capture = Capture(base, run_id, opts.max_bytes, opts.hours,
                               project=opts.project, deadline=deadline)
+        budget = None
+        if opts.mode == "diagnostic" and not opts.redact_strict:
+            from .parsers import Budget
+            budget = Budget()
         for key in sizes:
-            if capture:
-                capture.write(key, b"")
             if opts.mode != "raw" and not opts.redact_strict:
-                enc = opts.encoding if key == "stdout" else opts.stderr_encoding or opts.encoding
-                previews[key] = Preview(opts.mode, enc)
+                from .diagnostics import Preview
+                stage = len(stages)-1 if key == "stdout" else errkeys.index(key)
+                previews[key] = Preview(opts.mode, encodings[key], stream=key, stage=stage,
+                                        budget=budget, index=storing)
+            if capture:
+                from .encoding import Decoder
+                capture.decoders[key] = previews.get(key) or Decoder(encodings[key], index=True)
+                capture.write(key, b"")
         job = Job()
         watch = Watchdog(job, deadline, opts.idle, interrupt)
         watch.check()
@@ -273,7 +291,16 @@ def run(opts, stages, interrupt):
         for i, argv in enumerate(stages):
             failed_stage = i
             watch.check()
-            specs.append(command(argv, opts.work))
+            if (opts.mode == "diagnostic" and isinstance(argv, list) and argv
+                    and isinstance(argv[0], str) and argv[0].lower().endswith(".ps1")):
+                specs.append(command(argv, opts.work, diagnostic=True))
+            else:
+                specs.append(command(argv, opts.work))
+            states[i]["contract"] = contract(argv)
+            for key in ([errkeys[i], "stdout"] if i == len(stages)-1 else [errkeys[i]]):
+                if key in previews and (events := previews[key].events):
+                    from pathlib import Path
+                    events.tool = Path(argv[0]).stem.lower()
             watch.check()
         if inp:
             with open_file(inp, base=opts.work) as f:
@@ -420,14 +447,20 @@ def run(opts, stages, interrupt):
         if init_error:
             result.update(capture="init_failed", message=str(init_error)[:500],
                           storageWarnings=getattr(init_error, "issues", []))
+        views = {key: p.result() for key, p in previews.items()}
         if capture:
+            for key, view in views.items():
+                capture.summaries[key] = {k: v for k, v in view.items() if k not in ("preview", "firstError")}
             if delivery in ("pipe_read", "drain_timeout", "drain_error") or not result["terminationConfirmed"]:
                 capture.error = capture.error or "incomplete"
             capture.finish(result, interrupt)
             code = result["exitCode"]
     if opts.mode != "raw":
         if previews:
-            result["views"] = {key: p.result() for key, p in previews.items()}
+            result["views"] = views
+            if opts.mode == "diagnostic":
+                from .diagnostics import fit_result
+                fit_result(result)
         send(result)
     elif not started:
         send(result, sys.stderr.buffer)

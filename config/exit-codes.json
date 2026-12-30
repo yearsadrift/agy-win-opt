@@ -1,8 +1,110 @@
 {
-  "rg": {"1": "no_match"},
-  "git:diff": {"1": "different"},
-  "git:grep": {"1": "no_match"},
-  "git:merge-base": {"1": "not_ancestor"},
-  "robocopy": {"1": "copied", "2": "extra", "3": "copied_extra", "4": "mismatch", "5": "copied_mismatch", "6": "extra_mismatch", "7": "copied_extra_mismatch"},
-  "pytest": {"1": "test_failure", "2": "interrupted", "3": "internal_error", "4": "usage_error", "5": "no_tests", "6": "max_warnings_exceeded"}
+  "rg": {
+    "1": {
+      "class": "no_match",
+      "isFailure": false
+    }
+  },
+  "git:diff": {
+    "1": {
+      "class": "different",
+      "isFailure": false
+    }
+  },
+  "git:grep": {
+    "1": {
+      "class": "no_match",
+      "isFailure": false
+    }
+  },
+  "git:merge-base": {
+    "1": {
+      "class": "not_ancestor",
+      "isFailure": false
+    }
+  },
+  "robocopy": {
+    "0": {
+      "class": "success",
+      "isFailure": false
+    },
+    "1": {
+      "class": "copied",
+      "isFailure": false
+    },
+    "2": {
+      "class": "extra",
+      "isFailure": false
+    },
+    "3": {
+      "class": "copied_extra",
+      "isFailure": false
+    },
+    "4": {
+      "class": "mismatch",
+      "isFailure": false
+    },
+    "5": {
+      "class": "copied_mismatch",
+      "isFailure": false
+    },
+    "6": {
+      "class": "extra_mismatch",
+      "isFailure": false
+    },
+    "7": {
+      "class": "copied_extra_mismatch",
+      "isFailure": false
+    }
+  },
+  "pytest": {
+    "1": {
+      "class": "test_failure",
+      "isFailure": true
+    },
+    "2": {
+      "class": "interrupted",
+      "isFailure": true
+    },
+    "3": {
+      "class": "internal_error",
+      "isFailure": true
+    },
+    "4": {
+      "class": "usage_error",
+      "isFailure": true
+    },
+    "5": {
+      "class": "no_tests",
+      "isFailure": true
+    },
+    "6": {
+      "class": "max_warnings_exceeded",
+      "isFailure": true
+    }
+  },
+  "ruff": {
+    "1": {
+      "class": "lint_violations",
+      "isFailure": true
+    }
+  },
+  "mypy": {
+    "1": {
+      "class": "type_errors",
+      "isFailure": true
+    }
+  },
+  "eslint": {
+    "1": {
+      "class": "lint_violations",
+      "isFailure": true
+    }
+  },
+  "ruff:format": {
+    "1": {
+      "class": "format_differences",
+      "isFailure": true
+    }
+  }
 }

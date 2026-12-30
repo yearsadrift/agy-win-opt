@@ -13,8 +13,9 @@ import re
 import stat
 import sys
 import time
-import uuid
-from contextlib import contextmanager
+from functools import cache
+from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
 from pathlib import Path
 
 INSTALL_ROOT = Path(__file__).resolve().parents[2]
@@ -27,8 +28,10 @@ STATE_ROOT = INSTALL_ROOT.parents[1] if INSTALLED else INSTALL_ROOT / ".work"
 AREA_ROOT = (STATE_ROOT if INSTALLED else INSTALL_ROOT) / ".sandbox"
 
 
+@cache
 def known_folder(identifier: str) -> Path:
     """通过 Known Folder 定位当前用户目录。DONT_VERIFY 不创建缺失目录。"""
+    import uuid
     folder = uuid.UUID(identifier)
     guid = (ct.c_ubyte * 16).from_buffer_copy(folder.bytes_le)
     value = wt.LPWSTR()
@@ -55,9 +58,12 @@ def profile_dir() -> Path:
     return known_folder("5E6C858F-0E22-4760-9AFE-EA3317B67173")
 
 
-LOCAL = local_app_data()
-INTEGRATION_ROOT = (profile_dir() / ".gemini/config" if INSTALLED
-                    else STATE_ROOT / "host/gemini/config")
+def __getattr__(name):
+    if name == "LOCAL":
+        return local_app_data()
+    if name == "DEFAULTS":
+        return defaults()
+    raise AttributeError(name)
 
 
 def stat_or_none(path):
@@ -148,6 +154,28 @@ def ordinary(s, *, linked=False):
         raise ValueError("只支持无硬链接的普通文件")
 
 
+_pinned: ContextVar[Path | None] = ContextVar("root", default=None)
+
+
+@contextmanager
+def pinned(root):
+    """只在一次受管 I/O 期间复用已核验目录。任一祖先不能固定则走逐层检查。"""
+    with ExitStack() as stack:
+        try:
+            for folder in (*reversed(root.parents), root):
+                handle = win.CreateFile(str(folder), 0x80, 1, 0, 3, 0x02200000, 0)
+                stack.callback(win.CloseHandle, handle)
+        except OSError:
+            yield
+            return
+        checked(root, root)
+        token = _pinned.set(root)
+        try:
+            yield
+        finally:
+            _pinned.reset(token)
+
+
 def checked(path, base=INSTALL_ROOT, *, linked=False):
     """先完成全部词法判断。显式 base 由可信调用方授权，不能从文件内容推导。"""
     p, base = lexical(path), lexical(base)
@@ -157,8 +185,14 @@ def checked(path, base=INSTALL_ROOT, *, linked=False):
             or Path(ntpath.normpath(str(p))) != p or base / p.relative_to(base) != p):
         raise ValueError("路径超出允许根")
     local(p)
-    current = Path(p.anchor)
-    for part in ("", *p.parts[1:]):
+    prefix = _pinned.get()
+    if prefix and p.is_relative_to(prefix):
+        current = prefix
+        components = p.parts[len(prefix.parts):]
+    else:
+        current = Path(p.anchor)
+        components = ("", *p.parts[1:])
+    for part in components:
         if part:
             current /= part
         try:
@@ -229,7 +263,9 @@ def config(name):
     return json.loads(contents(INSTALL_ROOT / "config" / (name + ".json")))
 
 
-DEFAULTS = config("defaults")
+@cache
+def defaults():
+    return config("defaults")
 
 
 class ToolPaths(Mapping[str, Path]):
@@ -259,6 +295,16 @@ class ToolPaths(Mapping[str, Path]):
 TOOLS = ToolPaths()
 
 
+ID = re.compile("[0-9a-f]{32}")
+
+
+def limits(cap, hours):
+    if cap is not None and not 0 < cap <= defaults()["maxBytes"]:
+        raise ValueError("--max-bytes 必须为正数且不超过区域容量上限")
+    if hours is not None and not 0 <= hours <= defaults()["retentionHours"]:
+        raise ValueError("--hours 超出区域留存上限")
+
+
 def area(name):
     if not name:
         return checked(STATE_ROOT, STATE_ROOT)
@@ -270,7 +316,8 @@ def area(name):
 def integration_root(name):
     if name:
         return checked("host/gemini/config", area(name))
-    return checked(INTEGRATION_ROOT, INTEGRATION_ROOT)
+    root = profile_dir() / ".gemini/config" if INSTALLED else STATE_ROOT / "host/gemini/config"
+    return checked(root, root)
 
 
 def workspace(value=None):
@@ -303,6 +350,7 @@ def atomic(path, blob, before=None, *, base=INSTALL_ROOT):
     """目标不存在时禁止覆盖，已存在时必须给出原哈希。"""
     path = checked(path, base)
     path.parent.mkdir(parents=True, exist_ok=True)
+    import uuid
     tmp = path.with_name(".tmp-" + uuid.uuid4().hex)
     created = False
     try:

@@ -9,7 +9,6 @@ import re
 import subprocess
 import time
 import threading
-from typing import Any
 
 from . import bindings
 from .common import INSTALL_ROOT, INSTALLED, WORK_ROOT, checked, config, lexical, local, open_file, project_path
@@ -58,7 +57,7 @@ query_info = api("QueryInformationJobObject", wt.BOOL, wt.HANDLE, ct.c_int,
 assign = api("AssignProcessToJobObject", wt.BOOL, wt.HANDLE, wt.HANDLE)
 resume = api("ResumeThread", wt.DWORD, wt.HANDLE)
 terminate = api("TerminateJobObject", wt.BOOL, wt.HANDLE, wt.UINT)
-EXIT_CODES = config("exit-codes")
+
 
 
 def resolve(name, work=WORK_ROOT):
@@ -95,20 +94,28 @@ def resolve(name, work=WORK_ROOT):
         return target
 
 
-def command(argv, work=WORK_ROOT):
+def command(argv, work=WORK_ROOT, *, diagnostic=False):
     if (
         not isinstance(argv, list)
         or not argv
         or not all(isinstance(x, str) and "\0" not in x for x in argv)
     ):
         raise ValueError("需要非空字符串 argv 数组")
-    exe = resolve(argv[0], work)
-    suffix, args = exe.suffix.lower(), argv[1:]
+    if not argv[0]:
+        raise ValueError("需要工具名")
+    args = argv[1:]
+    if argv[0].lower() in bindings.NODE_PACKAGES:
+        exe, entry = bindings.node_cli(argv[0].lower())
+        args = [entry, *args]
+    else:
+        exe = resolve(argv[0], work)
+    suffix = exe.suffix.lower()
     if suffix == ".exe":
         line = subprocess.list2cmdline([str(exe), *args])
     elif suffix == ".ps1":
         bridge = checked(INSTALL_ROOT / "src/agywin/script.ps1")
-        args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(bridge), str(exe), *args]
+        args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-File", str(bridge),
+                "diagnostic" if diagnostic else "raw", str(exe), *args]
         exe = resolve("pwsh")
         line = subprocess.list2cmdline([str(exe), *args])
     elif suffix in (".cmd", ".bat"):
@@ -146,47 +153,85 @@ def identity(exe):
         row = next(bindings.candidates(stem, {}), None)
         if row and path == Path(row["resolvedPath"]):
             return stem
-    if stem == "pytest" and path == bindings.resolve_tool("python").parent / "Scripts/pytest.exe":
+    if stem in ("pytest", "ruff", "mypy") and path == bindings.resolve_tool("python").parent / "Scripts" / path.name:
         return stem
     return ""
 
 
-def pytest_module(args):
-    opts = iter(args)
-    for x in opts:
-        if x in ("-X", "-W", "--check-hash-based-pycs"):
-            next(opts, None)
-        elif x == "-m":
-            return next(opts, None) == "pytest"
-        elif x == "-mpytest":
-            return True
-        elif x in ("-", "--") or not x.startswith("-") or x.startswith(("-c", "-m")):
+def contract(argv):
+    if argv[0].lower() in bindings.NODE_PACKAGES:
+        return "node_cli"
+    return {".ps1": "powershell", ".cmd": "batch", ".bat": "batch"}.get(
+        Path(argv[0]).suffix.lower(), "native")
+
+
+def options(args, values):
+    it = iter(args)
+    for flag in it:
+        if flag == "--":
             break
-    return False
+        if flag in values:
+            next(it, None)
+        else:
+            yield flag
 
 
-def semantic(args, rc, exe=None):
-    tool = identity(exe or args[0])
-    if tool in ("python", "python3") and pytest_module(args[1:]):
-        tool = "pytest"
-    if tool == "git":
-        opts = iter(args[1:])
-        for x in opts:
-            if x == "--":
+GIT_COMMAND_VALUES = {
+    "--output", "--output-indicator-new", "--output-indicator-old", "--output-indicator-context",
+    "--src-prefix", "--dst-prefix", "--line-prefix", "--diff-filter", "--diff-algorithm",
+    "--anchored", "--word-diff-regex", "--ignore-matching-lines",
+    "--inter-hunk-context", "--stat-width", "--stat-name-width", "--stat-count",
+    "--find-object", "--rotate-to", "--skip-to", "--color-moved-ws",
+    "-S", "-G", "-O", "-I", "-U", "-l",
+}
+
+
+def classify_tool(tool, args):
+    if tool in ("python", "python3"):
+        it = options(args, {"-X", "-W", "--check-hash-based-pycs"})
+        for x in it:
+            if x.startswith("-m"):
+                name = next(it, None) if x == "-m" else x[2:]
+                if name in ("pytest", "mypy", "ruff"):
+                    return classify_tool(name, list(it))
                 break
-            if x in GIT_VALUES:
-                next(opts, None)
-            elif not x.startswith("-"):
-                flags = set()
-                for flag in opts:
-                    if flag == "--":
-                        break
-                    flags.add(flag)
+            if x == "-" or not x.startswith("-") or x.startswith("-c"):
+                break
+    if tool == "git":
+        it = iter(args)
+        for x in options(it, GIT_VALUES):
+            if not x.startswith("-"):
+                flags = set(options(it, GIT_COMMAND_VALUES))
                 if ((x != "merge-base" or "--is-ancestor" in flags) and
                         (x != "diff" or flags & {"--exit-code", "--quiet", "--no-index"})):
                     tool += ":" + x
                 break
-    return EXIT_CODES.get(tool, {}).get(str(rc), "success" if rc == 0 else "error")
+    elif tool == "ruff":
+        it = iter(args)
+        for x in options(it, {"--config", "--output-format", "--target-version", "--cache-dir"}):
+            if not x.startswith("-"):
+                if x == "format":
+                    flags = options(it, {"--config", "--stdin-filename", "--extension", "--range",
+                                         "--target-version", "--line-length", "--cache-dir", "--exclude"})
+                    return "ruff:format" if "--check" in flags else ""
+                return tool if x == "check" else ""
+        return tool if not args else ""
+    return tool
+
+
+def classification(args, rc, exe=None):
+    if not rc:
+        return "success", "success", False
+    name = args[0].lower()
+    tool = classify_tool(name if name in bindings.NODE_PACKAGES else identity(exe or args[0]), args[1:])
+    row = config("exit-codes").get(tool, {}).get(str(rc))
+    if row:
+        return row["class"], row["class"], row["isFailure"]
+    return "error", "unknown", True
+
+
+def semantic(args, rc, exe=None):
+    return classification(args, rc, exe)[0]
 
 
 class Startup(ct.Structure):
@@ -300,10 +345,10 @@ class Job:
                 si.dwFlags = subprocess.STARTF_USESTDHANDLES
                 si.hStdInput, si.hStdOutput, si.hStdError = copies
                 si.lpAttributeList = {"handle_list": copies}
-                inherit_env: Any = None  # CPython 接受 NULL，继承原进程环境。
+                inherit_env = None  # CPython 接受 NULL，继承原进程环境。
                 proc, thread, pid, _ = win.CreateProcess(
                     spec[0], spec[1], None, None, True, CREATE_SUSPENDED | win.CREATE_NO_WINDOW,
-                    inherit_env, str(cwd), si)
+                    inherit_env, str(cwd), si)  # type: ignore[arg-type]
                 if not assign(self.job, proc):
                     raise ct.WinError(ct.get_last_error())
             self.pids.append(pid)

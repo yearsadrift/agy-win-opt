@@ -143,6 +143,8 @@ v0.1.1 的 schema 2 单字段指针和 `control/transactions` 归档可直接验
 
 ## 运行存证管理
 
+v0.2.1 保留运行记录 schema 2。每流可选 `<stream>.idx`，和 `.bin` 一起列入 `managedFiles`，`streams.<流名>.index` 保存长度、SHA-256、卷和 FileId。捕获时约每 MiB 在完整字符边界记录一个 16 字节小端锚点，依次为字节位置、已结束的物理行数、含裸 CR 的记录数，避开 CRLF 中间。索引占原流至多 0.5%，同计区域容量和回收字节。短流、非法编码、配额不足或旧存证可无索引，按顺序读取。索引仅用于减少第二遍文本定位工作。回收仍先核对租约、精确清单、ADS、身份和完整摘要，再用 FileDispositionInfo 删除。区域锁账本无法单独证明文件未漂移，非空区域仍清点目录和实际用量。
+
 `management/admin.py` 与兼容入口 `management/manage.py` 支持 `RunsPlan` 和 `RunsPrune`。必须指定 `--area <name>` 或 `--host`。以下示例仅针对沙箱。
 
 ```powershell

@@ -13,11 +13,11 @@ import uuid
 
 from .common import (
     AREA_ROOT, DEFAULTS, STATE_ROOT, WORK_ROOT, area, atomic, checked, data, lock, locked_file, open_file, ordinary, project_id,
-    sha, stat_or_none, verify_file,
+    sha, stat_or_none, verify_file, ID, limits, pinned,
 )
 from .managed_io import delete_on_close, directory_id, identity, streams as check_streams
 
-ID = re.compile("[0-9a-f]{32}")
+from .encoding import ANCHOR, Decoder
 HASH = re.compile("[0-9a-f]{64}")
 STREAM = re.compile(r"stdout|stderr(?:[1-9]|1[0-5])?")
 BLOCK = 1024 * 1024
@@ -33,13 +33,6 @@ class StorageFull(ValueError):
     def __init__(self, message, issues):
         super().__init__(message)
         self.issues = issues
-
-
-def limits(cap, hours):
-    if cap is not None and not 0 < cap <= DEFAULTS["maxBytes"]:
-        raise ValueError("--max-bytes 必须为正数且不超过区域容量上限")
-    if hours is not None and not 0 <= hours <= DEFAULTS["retentionHours"]:
-        raise ValueError("--hours 超出区域留存上限")
 
 
 def file_id(f):
@@ -70,15 +63,21 @@ def read_meta(folder):
     require(isinstance(m, dict) and type(m["schema"]) is int and m["schema"] == 2 and m["id"] == folder.name
             and m["owner"] == "agywin" and HASH.fullmatch(m["project"]))
     require(type(m["started"]) in (float, int) and math.isfinite(m["started"]) and m["started"] >= 0)
+    for k in ("finished", "durationMs"):
+        if k in m:
+            require(type(m[k]) in (float, int) and math.isfinite(m[k]) and m[k] >= 0)
     files = m["managedFiles"]
-    require(isinstance(files, list) and len(files) <= 19 and all(isinstance(f, str) for f in files))
+    require(isinstance(files, list) and len(files) <= 36 and all(isinstance(f, str) for f in files))
     names = set(files)
     require(len(files) == len(names) and CORE <= names)
-    keys = set()
+    keys: set[str] = set()
+    indexes: set[str] = set()
     for name in names - CORE:
-        require(name.endswith(".bin") and STREAM.fullmatch(name[:-4]))
-        keys.add(name[:-4])
+        require(name.endswith((".bin", ".idx")) and STREAM.fullmatch(name[:-4]))
+        (indexes if name.endswith(".idx") else keys).add(name[:-4])
+    require(indexes <= keys)
     if m["status"] == "running":
+        require(not indexes)
         return m
     require(m["status"] in ("completed", "failed", "timed_out", "interrupted", "start_failed", "cancelled"))
     if "cancelled" in m:
@@ -107,6 +106,14 @@ def read_meta(folder):
                     all(type(stage[k]) is bool for k in ("created", "resumed", "exited")))
     for key, entry in streams.items():
         require(STREAM.fullmatch(key) and isinstance(entry, dict))
+        events = entry.get("diagnostics", [])
+        require(isinstance(events, list) and len(events) <= 16)
+        for event in [*events, entry.get("firstDiagnostic"), entry.get("rootCause")]:
+            if event is not None:
+                require(isinstance(event, dict) and event["stream"] == key
+                        and type(event["physicalLine"]) is int and event["physicalLine"] > 0
+                        and type(event["observed"]) is int)
+        require(None not in events)
         size, saved = entry["receivedBytes"], entry["storedBytes"]
         require(type(size) is int and type(saved) is int and 0 <= saved <= size and
                 type(m["bytes"][key]) is int and size == m["bytes"][key])
@@ -117,6 +124,13 @@ def read_meta(folder):
         if "volumeSerial" in entry or "fileId" in entry:
             require(key in keys and re.fullmatch("[0-9a-f]{16}", entry["volumeSerial"])
                     and ID.fullmatch(entry["fileId"]))
+        require(("index" in entry) == (key in indexes))
+        if key in indexes:
+            index = entry["index"]
+            length = index["storedBytes"]
+            require(type(length) is int and 0 < length <= min(saved // 200, BLOCK)
+                    and length % ANCHOR.size == 0 and HASH.fullmatch(index["storedSha256"])
+                    and re.fullmatch("[0-9a-f]{16}", index["volumeSerial"]) and ID.fullmatch(index["fileId"]))
         if m["capture"] == "complete" or entry["captureStatus"] == "complete":
             require(key in keys and size == saved and entry["receivedSha256"] == entry["storedSha256"]
                     and entry["captureStatus"] == "complete")
@@ -193,8 +207,6 @@ def exact(folder, m):
     require({p.name for p in paths} == set(m["managedFiles"]))
     # 路径均为已核验目录的单层固定文件名。只对目录项做无跟随统计，
     # 补读和回收仍对每个实际打开的文件执行完整路径、句柄及身份检查。
-    for path in paths:
-        ordinary(path.lstat())
     return paths
 
 
@@ -212,8 +224,8 @@ def usage(root, issues, deadline=None):
             continue
         count += 1
         try:
-            require(ID.fullmatch(folder.name) and checked(folder, root).is_dir())
-            meta = read_meta(folder)
+            require(ID.fullmatch(folder.name))
+            meta = read_meta(folder)  # open_file 同时核验全部父目录
         except INVALID:
             warn(issues, folder, "invalid_or_orphan")
             used += inventory_size(folder, issues)
@@ -221,6 +233,8 @@ def usage(root, issues, deadline=None):
         try:
             size = 0
             for path in exact(folder, meta):
+                info = path.lstat()
+                ordinary(info)
                 if path.name in CORE:
                     continue
                 if meta["status"] == "running":
@@ -229,7 +243,7 @@ def usage(root, issues, deadline=None):
                         verify_file(f, path)
                         size += os.fstat(f.fileno()).st_size
                 else:
-                    size += path.stat().st_size
+                    size += info.st_size
             entries.append((meta["started"], folder, meta, size))
         except INVALID:
             warn(issues, folder, "manifest_mismatch")
@@ -254,6 +268,8 @@ def evidence(folder, meta, size, *, remove=False, expected=None):
     with lease, ExitStack() as handles:
         require(meta["status"] != "running")
         files = exact(folder, meta)
+        for path in files:
+            ordinary(path.lstat())
         mode = "delete" if remove else "rb"
         doc = handles.enter_context(open_file("meta.json", mode, folder))
         blob = doc.read(BLOCK + 1)
@@ -271,6 +287,8 @@ def evidence(folder, meta, size, *, remove=False, expected=None):
             f = handles.enter_context(open_file(path, mode, folder))
             check_streams(msvcrt.get_osfhandle(f.fileno()))
             entry = meta["streams"][path.stem]
+            if path.suffix == ".idx":
+                entry = entry["index"]
             proof["streams"][path.name] = verify_stream_id(f, entry)
             length = os.fstat(f.fileno()).st_size
             require(length == entry["storedBytes"])
@@ -413,6 +431,9 @@ class Capture:
         self.hours = DEFAULTS["retentionHours"] if hours is None else hours
         self.buffers, self.files, self.identities = {}, {}, {}
         self.received, self.stored = {}, {}
+        self.decoders: dict[str, Decoder] = {}
+        self.indexes: dict[str, dict] = {}
+        self.summaries: dict[str, dict] = {}
         self.sizes, self.saved = {}, {}
         self.issues = []
         self.error = None
@@ -420,10 +441,15 @@ class Capture:
         self.started = time.time()
         self.meta = self.dir / "meta.json"
         self.initial = None
-        with lock(self.lock, base=self.root, deadline=deadline) as ledger:
+        with lock(self.lock, base=self.root, deadline=deadline) as ledger, pinned(self.root):
             if checked(self.dir, self.root).exists():
                 raise ValueError("运行标识已占用")
-            account(ledger, self.recount(need=1, reserve=1, deadline=deadline))
+            # 账本并不证明磁盘无漂移。非空区域须重新核对文件清单、租约和配额。
+            raw = ledger.read(10)
+            empty = not any(item.name != ".lock" for item in self.root.iterdir())
+            used = 0 if empty else self.recount(need=1, reserve=1, deadline=deadline)
+            if raw != b"L" + used.to_bytes(8, "little"):
+                account(ledger, used)
             self.dir.mkdir()
             self.lease = open_file("lease", "xb", self.dir)
             try:
@@ -439,7 +465,11 @@ class Capture:
 
     def publish(self, result):
         doc = dict(result, schema=2, owner="agywin", id=self.id, started=self.started,
-                   project=self.project, managedFiles=sorted([*CORE, *(k+".bin" for k in self.files)]))
+                   project=self.project, managedFiles=sorted(
+                       [*CORE, *(k+".bin" for k in self.files), *(k+".idx" for k in self.indexes)]))
+        if "streams" in doc:
+            doc["finished"] = time.time()
+            doc["streams"] = {k: dict(entry, **self.summaries[k]) for k, entry in doc["streams"].items()}
         blob = data(doc)
         atomic(self.meta, blob, self.initial, base=self.dir)
         self.initial = sha(blob)
@@ -448,6 +478,8 @@ class Capture:
         if key not in self.buffers:
             require(STREAM.fullmatch(key))
             self.buffers[key] = bytearray()
+            if key not in self.decoders:
+                self.decoders[key] = Decoder(index=True)
             self.received[key], self.stored[key] = hashlib.sha256(), hashlib.sha256()
             self.sizes[key] = self.saved[key] = 0
         self.received[key].update(chunk)
@@ -457,6 +489,8 @@ class Capture:
             buf.extend(chunk)
             if len(buf) >= BLOCK:
                 self.flush(key)
+        if chunk:
+            self.decoders[key].feed(chunk)
 
     def flush(self, key):
         buf = self.buffers[key]
@@ -500,6 +534,25 @@ class Capture:
             self.error = type(exc).__name__
         self.buffers[key] = bytearray()
 
+    def save_index(self, ledger, key, decoder):
+        blob = decoder.anchors
+        if not blob or self.error or decoder.issue or key in self.indexes:
+            return
+        require(len(blob) * 200 <= self.saved[key])
+        ledger.seek(0)
+        raw = ledger.read(10)
+        if len(raw) != 9 or raw[:1] != b"L":
+            return
+        used = int.from_bytes(raw[1:], "little")
+        # 辅助索引不得挤掉原始数据或额外触发淘汰。
+        if used + len(blob) > self.cap:
+            return
+        account(ledger, used + len(blob))
+        with open_file(key + ".idx", "xb", self.dir) as f:
+            if f.write(blob) != len(blob):
+                raise OSError("索引短写")
+            self.indexes[key] = dict(**file_id(f), storedBytes=len(blob), storedSha256=sha(blob))
+
     def finalize(self, result, interrupt):
         for key in self.buffers:
             if not self.error and (key not in self.files or not self.files[key].closed):
@@ -522,7 +575,14 @@ class Capture:
                     and self.error not in ("incomplete", "close_error") else self.error or "missing")
             for k,size in self.sizes.items()
         }
-        with lock(self.lock, base=self.root):
+        for key, decoder in self.decoders.items():
+            if key not in self.summaries:
+                self.summaries[key] = dict(**decoder.metadata(), parserVersion=None, diagnostics=[])
+        with lock(self.lock, base=self.root) as ledger:
+            for key, decoder in self.decoders.items():
+                self.save_index(ledger, key, decoder)
+                if key in self.indexes:
+                    result["streams"][key]["index"] = self.indexes[key]
             if interrupt and interrupt.is_set():
                 set_cancelled(result)
             self.publish(result)
@@ -530,7 +590,8 @@ class Capture:
     def finish(self, result, interrupt=None):
         try:
             try:
-                self.finalize(result, interrupt)
+                with pinned(self.dir):
+                    self.finalize(result, interrupt)
             except KeyboardInterrupt:
                 set_cancelled(result)
                 self.finalize(result, interrupt)
@@ -550,14 +611,36 @@ def set_cancelled(result):
                   sideEffectsUncertain=any(s["resumed"] for s in result.get("stages", [])))
 
 
+def project_runs(base, project):
+    return sorted(((d, m) for d, m in records(runs_root(base)) if m["project"] == project),
+                  key=lambda item: (item[1]["started"], item[0].name), reverse=True)
+
+
+def list_runs(base, project, limit):
+    if not 1 <= limit <= DEFAULTS["maxRecords"]:
+        raise ValueError("limit 须在 1 至区域记录上限之间")
+    fields = ("id", "status", "exitCode", "started", "bytes", "capture")
+    rows = []
+    for _, m in project_runs(base, project)[:limit]:
+        row = {k: m.get(k) for k in fields}
+        if m["status"] == "running" or m.get("capture") == "uncommitted":
+            row.update(exitCode=None, bytes=None, capture=None if m["status"] == "running" else "uncommitted")
+        rows.append(row)
+    return rows
+
+
 def locate(base, run_id, project=None):
     root = runs_root(base)
     project = project or project_id(WORK_ROOT)
     if run_id == "latest":
-        items = ((d, m) for d, m in records(root) if m["project"] == project)
-        found = max(items, key=lambda item: item[1]["started"], default=None)
-        if found:
-            return found
+        items = project_runs(base, project)
+        if items:
+            latest = items[0][1]["started"]
+            candidates = [d.name for d, m in items if m["status"] == "running" or m["started"] == latest
+                          or m.get("finished", m["started"] + m.get("durationMs", 0) / 1000) >= latest]
+            if len(candidates) > 1:
+                raise ValueError("latest 存在并发或时间歧义，请按 ID 补读，候选 " + ", ".join(candidates[:10]))
+            return items[0]
     elif ID.fullmatch(run_id):
         folder = checked(run_id, root)
         try:
@@ -570,11 +653,14 @@ def locate(base, run_id, project=None):
 
 
 @contextmanager
-def reading(base, run_id, project):
+def reading(base, run_id, project, *, meta_only=False):
     root = runs_root(base)
     with lock(root / ".lock", base=root):
         folder, meta = locate(base, run_id, project)
         if meta["status"] == "running" or meta["capture"] == "uncommitted":
+            if meta_only:
+                yield folder, meta
+                return
             raise ValueError("尚无已提交的捕获")
         lease = acquire(folder)
         if not lease:

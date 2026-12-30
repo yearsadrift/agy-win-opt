@@ -1,12 +1,11 @@
 """增量解码、终端过滤、脱敏与诊断，只作用于展示副本。"""
 
-import codecs
 from collections import deque
 import re
 import unicodedata
 
-from .common import DEFAULTS
-from .encoding import line_range, read_handle, signature
+from .common import DEFAULTS, data
+from .encoding import line_range, read_handle, Decoder
 
 BEGIN = re.compile(r"-----BEGIN [\w -]{0,64}PRIVATE KEY-----", re.I)
 END = re.compile(r"-----END [\w -]{0,64}PRIVATE KEY-----", re.I)
@@ -182,17 +181,50 @@ def clean(line):
     return Filter().apply(line)[0]
 
 
-def safe_read(src, out, info, lines):
+def safe_read(src, out, info, lines, *, bounds=None, physical=False):
     """从流首扫描，选区外仍推进 PEM、控制串和凭据状态。"""
     start, end = line_range(lines)
     redactor = Filter()
     index = 1
     pending = ""
 
+    cursor = len(bytes.fromhex(info["bom"]))
+    held = ""
+
     def emit(part, separator=None):
+        nonlocal cursor, held
         text, _ = redactor.apply(part, separator is not None, separator == "\r")
-        if index >= start and (end is None or index <= end):
+        if index < start or (end is not None and index > end):
+            return
+        if bounds is None:
             out.write((text + (separator or "")).encode())
+            return
+        # 在原始编码的坐标系选区。先过滤整个窗，不能从秘密中段重启过滤器。
+        raw = held + part
+        held = raw[-256:] if separator is None else ""
+        raw = raw[:len(raw)-len(held)]
+        codec = info["encoding"]
+        for source, visible in ((raw, text), (separator or "", separator or "")):
+            buf = source.encode(codec)
+            left, right = max(0, bounds[0]-cursor), min(len(buf), bounds[1]-cursor)
+            cursor += len(buf)
+            if left >= right:
+                continue
+            if left == 0 and right == len(buf):
+                out.write(visible.encode())
+            elif source == visible:
+                buf[:left].decode(codec)
+                out.write(buf[left:right].decode(codec).encode())
+            elif visible:
+                # 只切可对齐的明文前后缀，不能还原被折叠的原文。
+                prefix, _, suffix = visible.partition("[REDACTED]")
+                if suffix:
+                    suffix = visible.rpartition("[REDACTED]")[2]
+                if (source.startswith(prefix) and right <= len(prefix.encode(codec))
+                        or suffix and source.endswith(suffix) and left >= len(buf)-len(suffix.encode(codec))):
+                    out.write(buf[left:right].decode(codec).encode())
+                else:
+                    out.write(b"[REDACTED]")
 
     class Writer:
         def write(self, chunk):
@@ -207,7 +239,7 @@ def safe_read(src, out, info, lines):
                     emit(text[offset:offset+SCAN])
                     offset += SCAN
                 emit(text[offset:match.start()], match[0])
-                index += 1
+                index += int(not physical or match[0].endswith("\n"))
                 offset = match.end()
             while len(text) - offset > SCAN:
                 emit(text[offset:offset+SCAN])
@@ -227,19 +259,26 @@ def find_error(value, folded):
     return ERROR.search(value)
 
 
-class Preview:
-    def __init__(self, mode, encoding="auto"):
-        self.mode, self.encoding = mode, encoding
-        self.decoder = None
-        self.received = 0
-        self.pending = b""
+class Preview(Decoder):
+    def __init__(self, mode, encoding="auto", *, stream="stdout", stage=0, tool="", budget=None, index=False):
+        super().__init__(encoding, index=index)
+        self.mode = mode
+        self.events = None
+        if mode == "diagnostic":
+            from .parsers import Events
+            self.events = Events(stream, stage, tool, budget)
+        self.byte = self.char = 0
+        self.raw_tail = self.line_end = ""
+        self.progress = 0
+        self.parsed = False
+        self.shared = budget
         self.fragment = self.overlap = ""
         self.window = self.hit = ""
         self.head, self.hits = [], []
         self.primary: list[str] = []
         self.tail: deque[str] = deque(maxlen=6)
         self.latest: deque[str] = deque(maxlen=5)
-        self.unique: set[str] = set()
+        self.unique: set[int] = set()
         self.first_error = None
         self.previous = None
         self.previous_hit = False
@@ -251,38 +290,14 @@ class Preview:
         self.text_size = 0
         self.filter = Filter()
 
-    def feed(self, chunk, final=False):
-        if self.finished:
-            return
-        self.received += len(chunk)
-        if self.decoder is None:
-            self.pending += chunk
-            if len(self.pending) < 4 and not final:
-                return
-            try:
-                mark, declared, _ = signature(self.pending, self.encoding)
-            except ValueError:
-                self.issue, self.offset, self.finished = "BOM 冲突", 0, True
-                return
-            if self.encoding == "auto":
-                self.encoding = declared or "utf-8"
-            self.decoder = codecs.getincrementaldecoder(self.encoding)("strict")
-            chunk, self.pending = self.pending[len(mark):], b""
-        before = self.decoder.getstate()[0]
-        base = self.received - len(chunk) - len(before)
-        try:
-            text = self.decoder.decode(chunk, final)
-        except UnicodeDecodeError as exc:
-            text = exc.object[:exc.start].decode(self.encoding, "strict")
-            self.issue = "非法编码，请指定实际编码或 --raw"
-            self.offset = base + exc.start
-        if "\0" in text:
-            text = text.partition("\0")[0]
-            self.issue = "含 NUL，改用 --raw"
-            self.offset = base + len(text.encode(self.encoding))
-        final = final or self.issue is not None
+    def advance(self, part):
+        self.byte += len(part) if part.isascii() and not self.encoding.startswith(("utf-16", "utf-32")) else len(part.encode(self.encoding))
+        self.char += len(part)
+
+    def consume(self, text, final):
         if self.skip_lf and text:
             if text.startswith("\n"):
+                self.advance("\n")
                 text = text[1:]
                 self.filter.bridge = ""
                 self.filter.hidden = False
@@ -294,15 +309,20 @@ class Preview:
                 parts = (self.fragment + text).split("\n")
                 self.fragment = ""
                 rest = parts.pop()
-                if parts and not self.batch(parts, text):
-                    for part in parts:
-                        self.frame(part)
-                        self.end_line()
+                if parts:
+                    if self.batch(parts, text):
+                        self.advance("\n".join(parts) + "\n")
+                    else:
+                        for part in parts:
+                            self.frame(part)
+                            self.advance("\n")
+                            self.end_line()
                 self.append(rest)
             else:
                 pos = 0
                 for match in BREAK.finditer(text):
                     self.frame(text[pos:match.start()], cr=match[0] == "\r")
+                    self.advance(match[0])
                     if match[0].endswith("\n"):
                         self.end_line()
                     pos = match.end()
@@ -342,6 +362,7 @@ class Preview:
             folded = lines.lower()
             if (any(k in folded for k in HINTS) or "bearer" in folded or "private key" in folded
                     or folded.count("ts") != folded.count("ts\n") or folded.count("cs") != folded.count("cs\n")
+                    or re.search(r"(?m)^[A-Z]{1,4}\d{3,5}\s", lines) or "___" in lines or "npm " in lines or "vite" in folded or "webpack" in folded
                     or "file " in folded or "at " in folded or "\ne " in folded
                     or folded.lstrip().startswith("e ") or max(map(len, parts)) > DISPLAY):
                 return False
@@ -359,6 +380,7 @@ class Preview:
 
     def end_line(self):
         self.lines += 1
+        self.progress = 0
         self.in_line = self.matched = False
 
     def append(self, part):
@@ -371,38 +393,89 @@ class Preview:
 
     def scan(self, part, last, cr=False):
         value, folded = self.filter.apply(part, last, cr)
+        prior = self.raw_tail
+        self.raw_tail = "" if last else part[-512:]
+        if self.overlap or not last or len(value) > DISPLAY:
+            self.line_end = value[-192:]
         if self.overlap:
             value = self.overlap + value
             folded = value.lower()
         if not self.window:
             self.window = value[:SCAN if self.mode == "text" else DISPLAY]
-        if not self.hit and (found := find_error(value, folded)):
+        found = None if self.hit else find_error(value, folded)
+        if found:
             start = max(0, min(found.start() - 160, len(value) - DISPLAY))
             self.hit = value[start:start+DISPLAY].strip()
+        if self.events and value and not self.parsed and (
+                found or ":" in value or self.events.trace or value.lstrip().startswith(
+                    ("E ", "___", "FAILED ", "Execution failed", "at ", "-->", "npm ", ">", "BUILD FAILED", "+ ", "[plugin:", "Module "))
+                or (value[:1].isupper() and any(c.isdigit() for c in value[:8]))
+                or value.endswith((".js", ".ts", ".tsx", ".jsx"))):
+            # 展示串若已变形，只在原始窗中能明确找回的区间给出位置。
+            def position(start, count):
+                raw = prior + part
+                offset = raw.find(value)
+                if offset >= 0:
+                    offset += start
+                else:
+                    needle = value[start:start+count].split("[REDACTED]", 1)[0]
+                    offset = raw.find(needle) if needle else -1
+                    if offset >= 0 and raw.find(needle, offset + 1) >= 0:
+                        offset = -1
+                    count = len(needle)
+                b = c = end = stop = None
+                if offset >= 0:
+                    c = self.char - len(prior) + offset
+                    b = self.byte + len(self.mark) - len(prior.encode(self.encoding)) + len(raw[:offset].encode(self.encoding))
+                    end = b + len(raw[offset:offset+count].encode(self.encoding))
+                    stop = c + count
+                return dict(physicalLine=self.lines+1, frame=self.frames+1,
+                            byteStart=b, byteEnd=end, charStart=c, charEnd=stop)
+
+            before = self.events.budget.order
+            self.events.scan(value, position, found)
+            self.events.position = None
+            self.parsed = before != self.events.budget.order
+        self.advance(part)
         if not last:
             self.clipped = True
             self.overlap = value[-256:]
 
     def frame(self, part, cr=False):
-        self.frames += 1
         self.in_line = True
         self.append(part)
         line, self.fragment = self.fragment, ""
         cacheable = not (cr or self.window or self.overlap or self.filter.private or self.filter.state
                          or self.filter.bridge or self.filter.hidden or self.filter.pending)
         if self.mode == "diagnostic" and cacheable and line == self.previous:
+            self.advance(line)
+            self.frames += 1
             if self.previous_hit and not self.matched:
                 self.matches += 1
                 self.matched = True
             self.clipped = True
             return
         self.scan(line, True, cr)
+        self.frames += 1
+        parsed, self.parsed = self.parsed, False
         self.previous = line if cacheable and not self.filter.state and not self.filter.private else None
         self.previous_hit = bool(self.hit)
         value = self.window if self.mode == "text" else self.hit or self.window.strip()
         matched_value = self.hit
         self.clipped |= len(line) > DISPLAY
-        self.window = self.hit = self.overlap = ""
+        if self.line_end and self.mode == "diagnostic":
+            if self.window[:160] not in value and len(self.head) < 2:
+                self.head.append(self.window[:160])
+            if self.line_end not in value:
+                self.tail.append(self.line_end)
+        self.line_end = self.window = self.hit = self.overlap = ""
+        if cr and not (self.previous_hit or parsed):
+            self.progress += 1
+            if self.progress > 1:
+                self.clipped = True
+                if self.tail:
+                    self.tail[-1] = value[:384]
+                return
         if not value:
             return
         if self.previous_hit:
@@ -411,9 +484,13 @@ class Preview:
                 self.matched = True
             if self.first_error is None:
                 self.first_error = matched_value
-            if len(self.unique) < 4096:
-                self.unique.add(matched_value)
-            if len(self.primary) < 6 and value not in self.primary:
+            key = hash(matched_value)
+            if len(self.unique) < 4096 and (not self.shared or self.shared.unique < 4096):
+                if key not in self.unique:
+                    self.unique.add(key)
+                    if self.shared:
+                        self.shared.unique += 1
+            if len(self.primary) < 8 and value not in self.primary:
                 self.primary.append(value)
             self.latest.append(value)
             self.follow = 3
@@ -424,8 +501,10 @@ class Preview:
                 self.text_size += len(value) + 1
             self.clipped |= room < len(value)
             return
-        if len(self.head) < 2:
+        if len(self.head) < 2 and (not self.progress or not self.head):
             self.head.append(value[:320])
+        if parsed and len(self.primary) < 8 and value not in self.primary:
+            self.primary.append(value)
         if self.previous_hit or self.follow or ((":" in value or value.startswith(("File ", "at ", "-->", "E ", "#"))) and LOCATION.search(value)):
             if len(self.hits) < 20 and value not in self.hits:
                 self.hits.append(value)
@@ -445,10 +524,66 @@ class Preview:
                 x for x in [*self.head, *self.tail] if x not in first and x not in last))
             view = "\n".join(x for x in (first, last, rest) if x)
         return dict(
-            encoding=self.encoding, issue=self.issue, issueOffset=self.offset,
+            **self.metadata(), **(self.events.result() if self.events else {}),
+            terminalSequenceIncomplete=bool(self.filter.state),
             lines=self.lines, matches=self.matches, physicalLines=self.lines, frames=self.frames,
             matchedLines=self.matches, uniqueMatches=len(self.unique),
-            uniqueLimitReached=len(self.unique) == 4096, firstError=self.first_error,
+            uniqueLimitReached=len(self.unique) == 4096 or bool(self.shared and self.shared.unique >= 4096), firstError=self.first_error,
             reduced=self.clipped or self.filter.truncated or len(view)>limit or
                 self.frames > view.count("\n")+1, preview=view[:limit],
         )
+
+
+def fit_result(result, field="views"):
+    """按实际 UTF-8 JSON 字节压缩展示副本。保留首次命中优先于重复对象。"""
+    views = result[field]
+    limit = 8192 if len(views) <= 2 else 16384
+
+    def fits():
+        return len(data(result)) <= limit
+
+    if fits():
+        return
+    result["displayTruncated"] = True
+    if field == "views":
+        result.pop("streams", None)
+        if fits():
+            return
+        result.pop("sha256", None)
+        if result.get("storageWarnings"):
+            result["storageWarnings"] = result["storageWarnings"][:2]
+    for size in (2048, 1024, 512, 256, 128, 64, 32):
+        if fits():
+            return
+        for view in views.values():
+            view["reduced"] = True
+            if len(view.get("preview", "")) > size:
+                view["preview"] = view["preview"][:size]
+            if view.get("firstError"):
+                view["firstError"] = view["firstError"][:size]
+            events = view.get("diagnostics", [])
+            if len(events) > size // 128:
+                del events[size // 128:]
+                view["diagnosticsTruncated"] = True
+            for event in [view.get("firstDiagnostic"), view.get("rootCause"), *events]:
+                if event:
+                    for k, v in event.items():
+                        if isinstance(v, str) and k in ("message", "file", "test", "project", "task", "target", "code"):
+                            event[k] = v[:size]
+                    if size < 256:
+                        event.pop("context", None)
+    # 极端多流时省略重复对象，按观察顺序优先保留最早事件。
+    for name in ("rootCause", "firstDiagnostic"):
+        for v in sorted(views.values(), key=lambda x: (x.get(name) or {}).get("observed", 0), reverse=True):
+            if fits():
+                return
+            if v.get(name):
+                v[name] = None
+                v["diagnosticsTruncated"] = True
+    for v in reversed(views.values()):
+        if fits():
+            return
+        if "preview" in v:
+            v["preview"] = ""
+            if v["firstError"]:
+                v["firstError"] = v["firstError"][:8]

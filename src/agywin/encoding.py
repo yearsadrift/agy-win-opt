@@ -3,6 +3,7 @@
 import codecs
 import hashlib
 import re
+import struct
 from pathlib import Path
 
 from .common import ROOT, DEFAULTS, checked, digest, atomic, sha, open_file, contents
@@ -28,6 +29,79 @@ def signature(prefix, encoding):
     if encoding != "auto" and name and name != encoding:
         raise ValueError("BOM 与指定编码冲突")
     return mark, name, overlap
+
+
+# 已结束的 LF 物理行数、含裸 CR 的记录数。锚点不跨字符或 CRLF。
+ANCHOR = struct.Struct("<QII")
+STRIDE = 1 << 20
+
+
+class Decoder:
+    """捕获与预览共用一次严格增量解码。非法前缀不会切换编码。"""
+    def __init__(self, encoding="auto", *, index=False):
+        self.requested = self.encoding = encoding
+        self.decoder = None
+        self.received = 0
+        self.pending = self.mark = b""
+        self.ambiguous = self.finished = False
+        self.issue = self.offset = None
+        self.anchors = bytearray()
+        self.index = index
+        self.newlines = self.records = 0
+        self.last_cr = False
+        self.next_anchor = STRIDE
+
+    def feed(self, chunk, final=False):
+        if self.finished:
+            return
+        self.received += len(chunk)
+        if self.decoder is None:
+            self.pending += chunk
+            if len(self.pending) < 4 and not final:
+                return
+            try:
+                self.mark, declared, self.ambiguous = signature(self.pending, self.encoding)
+            except ValueError:
+                self.mark, _, self.ambiguous = signature(self.pending, "auto")
+                self.issue, self.offset, self.finished = "BOM 冲突", 0, True
+                return
+            if self.encoding == "auto":
+                self.encoding = declared or "utf-8"
+            self.decoder = codecs.getincrementaldecoder(self.encoding)("strict")
+            chunk, self.pending = self.pending[len(self.mark):], b""
+        before = self.decoder.getstate()[0]
+        base = self.received - len(chunk) - len(before)
+        try:
+            text = self.decoder.decode(chunk, final)
+        except UnicodeDecodeError as exc:
+            text = exc.object[:exc.start].decode(self.encoding, "strict")
+            self.issue = "非法编码，请指定实际编码或 --raw"
+            self.offset = base + exc.start
+        if "\0" in text:
+            text = text.partition("\0")[0]
+            self.issue = "含 NUL，改用 --raw"
+            self.offset = base + len(text.encode(self.encoding))
+        self.finished = final or self.issue is not None
+        if self.index and text and not self.issue:
+            count = text.count("\n")
+            self.newlines += count
+            self.records += (count + text.count("\r") - text.count("\r\n")
+                             - int(self.last_cr and text.startswith("\n")))
+            self.last_cr = text.endswith("\r")
+            offset = self.received - len(self.decoder.getstate()[0])
+            if not self.last_cr and offset >= self.next_anchor and offset <= DEFAULTS["maxBytes"]:
+                self.anchors.extend(ANCHOR.pack(offset, self.newlines, self.records))
+                self.next_anchor = offset + STRIDE
+        self.consume(text, self.finished)
+
+    def consume(self, text, final):
+        pass
+
+    def metadata(self):
+        self.feed(b"", True)
+        return dict(requestedEncoding=self.requested, encoding=self.encoding,
+                    bom=self.mark.hex(), bomAmbiguous=self.ambiguous,
+                    issue=self.issue, issueOffset=self.offset)
 
 
 def inspect(path, encoding="auto", *, base=ROOT):
@@ -136,7 +210,7 @@ def read(path, out, encoding="auto", raw=False, lines=None, *, base=ROOT):
         read_handle(src, out, encoding, raw, lines)
 
 
-def read_handle(src, out, encoding="auto", raw=False, lines=None, *, info=None):
+def read_handle(src, out, encoding="auto", raw=False, lines=None, *, info=None, anchor=None, physical=False):
     if raw:
         if lines or encoding != "auto":
             raise ValueError("raw 不接受行号或转码")
@@ -149,14 +223,15 @@ def read_handle(src, out, encoding="auto", raw=False, lines=None, *, info=None):
     if not info["encoding"] or info["kind"] == "ambiguous":
         raise ValueError("编码不明确，请先 inspect，再指定 --encoding 或 --raw")
     start, end = line_range(lines)
-    src.seek(len(bytes.fromhex(info["bom"])))
+    offset, index = anchor or (len(bytes.fromhex(info["bom"])), 1)
+    src.seek(offset)
     dec = codecs.getincrementaldecoder(info["encoding"])("strict")
     if not lines:
         while block := src.read(CHUNK):
             out.write(dec.decode(block).encode("utf-8"))
         out.write(dec.decode(b"", final=True).encode("utf-8"))
         return
-    index, pending = 1, ""
+    pending = ""
     while True:
         block = src.read(CHUNK)
         chunk = dec.decode(block, final=not block)
@@ -165,7 +240,7 @@ def read_handle(src, out, encoding="auto", raw=False, lines=None, *, info=None):
         if block and fragment.endswith("\r"):
             pending, fragment = "\r", fragment[:-1]
         offset = 0
-        for match in re.finditer(r"\r\n?|\n", fragment):
+        for match in re.finditer(r"\n" if physical else r"\r\n?|\n", fragment):
             if index >= start:
                 out.write(fragment[offset : match.end()].encode("utf-8"))
             index += 1

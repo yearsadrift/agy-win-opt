@@ -13,11 +13,12 @@ import sys
 import winreg
 
 from .common import (
-    INSTALLED, LOCAL, ROOT, STATE_ROOT, config, contents, data, known_folder,
+    INSTALLED, local_app_data, ROOT, STATE_ROOT, config, contents, data, known_folder,
     checked, lexical, local, open_file, sha, stat_or_none,
 )
-from .managed_io import identity, lease, read_file
+from .managed_io import identity, lease, read_file, streams
 
+LOCAL: Path | None = None
 POLICY = config("tool-policy")
 if POLICY["schema"] != 3:
     raise ValueError("需要工具策略 schema 3")
@@ -80,7 +81,7 @@ def hints(name, *, report=False):
             for p in python_registry():
                 yield p, "registry"
         elif hint == "winget":
-            root = LOCAL / "Microsoft/WinGet"
+            root = (LOCAL or local_app_data()) / "Microsoft/WinGet"
             yield root / "Links" / (name + ".exe"), "winget"
             if "package" in spec:
                 package = spec["package"] + "_Microsoft.Winget.Source_8wekyb3d8bbwe"
@@ -103,7 +104,7 @@ def hints(name, *, report=False):
             elif kind == "python_dir":
                 base = Path(sys.executable).parent
             else:
-                base = LOCAL
+                base = LOCAL or local_app_data()
             yield base / rel, "known_folder"
 
 
@@ -115,7 +116,7 @@ def inspect_exe(value, source):
         target.is_relative_to(Path.cwd()) or target.is_relative_to(ROOT)
     ):
         raise ValueError("忽略工作区 PATH 候选")
-    if source == "winget" and not target.is_relative_to(LOCAL / "Microsoft/WinGet"):
+    if source == "winget" and not target.is_relative_to((LOCAL or local_app_data()) / "Microsoft/WinGet"):
         raise ValueError("WinGet 目标越界")
     if source == "known_folder" and path != target:
         raise ValueError("固定位置指向其他路径")
@@ -181,12 +182,73 @@ def validate_python(row):
         raise ValueError("解释器必须支持 Python 3.14 -I -B -S -X utf8")
 
 
+NODE_PACKAGES = {"npm": "npm", "npx": "npm", "yarn": "yarn", "pnpm": "pnpm", "eslint": "eslint"}
+
+
+def node_entry(node, name, pins):
+    """只接受绑定 node 同级固定包，按 package.json 的 bin 归属锁定入口。"""
+    package = NODE_PACKAGES[name]
+    root = node.parent / "node_modules" / package
+
+    def pin(path):
+        f = pins.enter_context(open_file(path, base=root))
+        h = msvcrt.get_osfhandle(f.fileno())
+        streams(h)
+        return f, identity(h)
+
+    doc, manifest = pin(root / "package.json")
+    raw = doc.read(256 * 1024 + 1)
+    if len(raw) > 256 * 1024:
+        raise ValueError("工具清单过大")
+    spec = json.loads(raw)
+    if not isinstance(spec, dict) or spec.get("name") != package:
+        raise ValueError("包名不符")
+    entry = spec.get("bin")
+    if isinstance(entry, dict):
+        entry = entry.get(name)
+    elif name != package:
+        raise ValueError("缺少独立入口")
+    if not isinstance(entry, str):
+        raise ValueError("缺少脚本入口")
+    rel = lexical(entry)
+    if rel.anchor or rel.suffix.lower() not in (".js", ".mjs", ".cjs"):
+        raise ValueError("拒绝未知脚本布局")
+    script, token = pin(root / rel)
+    return dict(path=str(root / rel), manifest=dict(**manifest, sha256=sha(raw)),
+                **token, sha256=hashlib.file_digest(script, "sha256").hexdigest())
+
+
+def adapters(row):
+    result = {}
+    for name in NODE_PACKAGES:
+        try:
+            with ExitStack() as pins:
+                result[name] = node_entry(Path(row["resolvedPath"]), name, pins)
+        except (OSError, ValueError, RecursionError):
+            continue
+    return result
+
+
+def node_cli(name):
+    node = resolve_tool("node")
+    row = runtime_tools()["node"] if INSTALLED else {}
+    entry = row.get("adapters", {}).get(name)
+    if not entry:
+        raise ToolError("MISSING_OPTIONAL", name)
+    return node, entry["path"]
+
+
 @contextmanager
 def verified(name, row):
     with ExitStack() as stack:
         try:
             current = stack.enter_context(inspect_exe(row["path"], row["source"]))
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+            if name == "node" and "adapters" in row:
+                current["adapters"] = {
+                    key: node_entry(Path(current["resolvedPath"]), key, stack)
+                    for key in row["adapters"]
+                }
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
             raise ToolError("TOOL_DRIFT", name) from exc
         if row != current:
             raise ToolError("TOOL_DRIFT", name)
@@ -215,6 +277,8 @@ def snapshot(explicit, previous=None, *, rebind=False):
             if not selected and (previous is None or name in explicit or rebind):
                 selected = next(candidates(name, explicit), None)
             if selected:
+                if name == "node" and (scripts := adapters(selected)):
+                    selected["adapters"] = scripts
                 tools[name] = selected
         if name in CORE and name not in tools:
             raise ToolError("MISSING_CORE", name)

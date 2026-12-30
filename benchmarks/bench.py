@@ -53,17 +53,159 @@ def measure(command, cwd):
         ):
             raise ct.WinError()
         if err:
-            raise RuntimeError(err[:500])
+            raise RuntimeError(err[-1000:])
         return elapsed, info.peak, p.returncode, out
+
+
+# 只计 Capture 构造，进程启动、造数、提交和清理均在计时区外。
+INITIALIZE = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from agywin.common import area, lock, project_id
+from agywin.store import Capture, evidence, read_meta
+count = int(sys.argv[2])
+base = area('records-' + str(count))
+project = project_id(Path.cwd())
+start = time.perf_counter_ns()
+capture = Capture(base, project=project)
+elapsed = (time.perf_counter_ns() - start) / 1e6
+for key in ('stdout', 'stderr'):
+    capture.write(key, b'')
+result = dict(status='completed', exitCode=0)
+capture.finish(result)
+assert result['capture'] == 'complete'
+if count < 512:
+    with lock(capture.lock, base=capture.root):
+        evidence(capture.dir, read_meta(capture.dir), 0, remove=True)
+assert len(list(capture.root.iterdir())) == count + 1
+print(elapsed)
+"""
+
+
+def prepare_records(root, work):
+    from agywin.common import data
+    from agywin.store import file_id
+
+    app = [*PY, root / "agywin.py", "--workspace", work, "--area", "seed"]
+    _, _, rc, out = measure([*app, "run", "--mode", "diagnostic", "--", *PY, "-c", "pass"], work)
+    if rc:
+        raise RuntimeError("构造运行区模板失败")
+    record = json.loads(out)
+    folder = root / ".sandbox/seed/runs" / record["id"]
+    template = json.loads((folder / "meta.json").read_bytes())
+    for count in (0, 32, 128, 512):
+        runs = root / ".sandbox" / f"records-{count}" / "runs"
+        runs.mkdir(parents=True)
+        (runs / ".lock").write_bytes(b"L" + bytes(8))
+        for n in range(count):
+            dest = runs / f"{n:032x}"
+            dest.mkdir()
+            (dest / "lease").touch()
+            for key in ("stdout", "stderr"):
+                with (dest / (key+".bin")).open("xb") as f:
+                    template["streams"][key].update(file_id(f))
+            (dest / "meta.json").write_bytes(data(dict(template, id=dest.name)))
+
+
+def startup_cases(root):
+    work = root / ".sandbox/project"
+    work.mkdir(parents=True)
+    prepare_records(root, work)
+    sample = work / "sample"
+    sample.write_bytes(b"hello\n")
+    entry = [*PY, root / "agywin.py"]
+    app = [*entry, "--workspace", work, "--area", "startup"]
+    simple = [*PY, "-c", "pass"]
+    _, _, rc, payload = measure([*app, "run", "--mode", "diagnostic", "--", *PY, "-c", "print(1)"], work)
+    rid = json.loads(payload)["id"]
+    if rc:
+        raise RuntimeError("构造补读样本失败")
+    cases = {
+        "python": simple,
+        "help": [*entry, "--help"],
+        "inspect": [*app, "inspect", sample],
+        "raw_no_store": [*app, "run", "--no-store", "--", *simple],
+        "raw_default": [*app, "run", "--", *simple],
+        "diagnostic_no_store": [*app, "run", "--mode", "diagnostic", "--no-store", "--", *simple],
+        "diagnostic_default": [*app, "run", "--mode", "diagnostic", "--", *simple],
+        "show_meta": [*app, "show", rid, "--meta"],
+        "show_tail": [*app, "show", rid, "--tail", "1"],
+    }
+    for count in (0, 32, 128, 512):
+        cases[f"capture_{count}"] = [*PY, "-c", INITIALIZE, root / "src", str(count)]
+    return work, cases
+
+
+def breakdown(temp, baseline, samples):
+    # 同深度的两份独立发行副本，避免路径长度和真实运行区影响结果。
+    current = temp / "new"
+    for key, blob in inventory().items():
+        if key.startswith("gemini/"):
+            continue
+        dest = current / key
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(blob)
+    subjects = {"current": startup_cases(current)}
+    if baseline:
+        import io
+        import zipfile
+        from agywin.common import TOOLS
+
+        old = temp / "old"
+        revision = "87ef838f8c6885dca7f1747c8660dfdbc992b2c8"
+        blob = sp.check_output([TOOLS["git"], "archive", "--format=zip", revision,
+                                "agywin.py", "config", "src", "antigravity"], cwd=ROOT)
+        with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+            archive.extractall(old)
+        subjects[baseline] = startup_cases(old)
+    rng = random.Random(SEED)
+    rows = {version: {k: [] for k in cases} for version, (_, cases) in subjects.items()}
+    for sample in range(samples + 1):
+        keys = list(rows["current"])
+        rng.shuffle(keys)
+        for key in keys:
+            versions = list(subjects)
+            rng.shuffle(versions)
+            for version in versions:
+                work, cases = subjects[version]
+                command = cases[key].copy()
+                if key.endswith("_default"):
+                    command[command.index("startup")] = f"fresh-{key}-{sample}"
+                ms, _, rc, payload = measure(command, work)
+                if rc:
+                    raise RuntimeError(f"{key} {version} rc={rc}")
+                if key.startswith("capture_"):
+                    ms = float(payload)
+                elif key == "show_tail" and payload.strip() != b"1":
+                    raise RuntimeError("补读内容不符")
+                elif key == "diagnostic_default" and json.loads(payload)["capture"] != "complete":
+                    raise RuntimeError("捕获未完成")
+                rows[version][key].append(round(ms, 3))
+    summary = {}
+    for version, readings in rows.items():
+        summary[version] = {key: distribution(values) for key, values in readings.items()}
+        print(json.dumps({version: summary[version]}, ensure_ascii=False), flush=True)
+    return summary
+
+
+def distribution(values):
+    first, *warm = values
+    return dict(firstMs=first, medianMs=round(statistics.median(warm), 3),
+                p95Ms=sorted(warm)[math.ceil(0.95 * len(warm)) - 1], warmMs=warm)
 
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--startup-breakdown", action="store_true")
+    parser.add_argument("--baseline", choices=["87ef838"], help="交错测量本地 v0.2.0 历史提交")
     parser.add_argument("--runtime-report", action="store_true")
     parser.add_argument("--no-write", action="store_true", help="仅输出本次测量，不写报告")
     parser.add_argument("--samples", type=int, default=30)
     parser.add_argument("--mib", type=int, nargs="+", default=[1, 100, 1024])
     args = parser.parse_args()
+    if args.baseline and not args.startup_breakdown:
+        parser.error("--baseline 需要 --startup-breakdown")
     if args.samples < 1 or min(args.mib) < 1:
         parser.error("samples 和 mib 必须为正整数")
     report = dict(
@@ -82,6 +224,13 @@ def main():
         work = Path(tmp)
         if area(work.name) != work:
             raise ValueError("沙箱校验失败")
+        if args.startup_breakdown:
+            report["startup"] = breakdown(work, args.baseline, args.samples)
+            if not args.no_write:
+                dest = checked(ROOT / "benchmarks/reports/startup.json")
+                atomic(dest, (json.dumps(report, indent=2) + "\n").encode(),
+                       digest(dest) if dest.exists() else None)
+            return
         cmd = APP + ["--area", work.name]
         simple = PY + ["-c", "pass"]
         cases = {
@@ -106,13 +255,8 @@ def main():
                 ):
                     raise RuntimeError("启动捕获状态不符")
                 samples[key].append(round(ms, 3))
-        for k, (first, *warm) in samples.items():
-            report["startup"][k] = {
-                "firstMs": first,
-                "medianMs": round(statistics.median(warm), 3),
-                "p95Ms": sorted(warm)[math.ceil(0.95 * len(warm)) - 1],
-                "warmMs": warm,
-            }
+        for key, values in samples.items():
+            report["startup"][key] = distribution(values)
         print({k: v["medianMs"] for k, v in report["startup"].items()}, flush=True)
         # 兼容原报告的 raw 列名。额外慢路径最大 32 MiB，避免默认 1 GiB 批次失真。
         for suffix in ("default", "no_store"):
@@ -133,7 +277,15 @@ def main():
                 view = result["views"]["stdout"]
                 roots = {"long_line": ("root-long-line",), "many_errors": REPEATED}.get(kind, ROOTS)
                 hits = sum(("root-" + x.split("root-")[-1]) in view["preview"] for x in roots)
+                index_bytes = 0
+                if save:
+                    index = checked(work / "runs" / result["id"] / "stdout.idx", work)
+                    index_bytes = index.stat().st_size
+                    if not 0 < index_bytes * 200 <= size << 20:
+                        raise RuntimeError("稀疏索引占比超限")
                 record = dict(
+                    indexBytes=index_bytes,
+                    indexPercent=round(100 * index_bytes / (size << 20), 7),
                     mib=size,
                     kind=kind,
                     store=save,

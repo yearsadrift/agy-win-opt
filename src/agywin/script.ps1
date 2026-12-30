@@ -1,6 +1,19 @@
 # 仅在独立子进程初始化。用调用状态区分脚本 exit 与历史原生命令退出码。
-$AgyWinScriptFile = $args[0]
-$args = @($args | Select-Object -Skip 1)
+$AgyWinDiagnostic = $args[0] -eq 'diagnostic'
+$AgyWinScriptFile = $args[1]
+$args = @($args | Select-Object -Skip 2)
+function Write-AgyWinRecord($record) {
+    if (-not $AgyWinDiagnostic -or $record.FullyQualifiedErrorId -in 'NativeCommandError', 'NativeCommandErrorMessage') {
+        [Console]::Error.WriteLine($record.ToString())
+        return
+    }
+    [Console]::Error.WriteLine("ErrorRecord: $record")
+    [Console]::Error.WriteLine("CategoryInfo: $($record.CategoryInfo.Category)")
+    [Console]::Error.WriteLine("FullyQualifiedErrorId: $($record.FullyQualifiedErrorId)")
+    if ($record.ScriptStackTrace) {
+        [Console]::Error.WriteLine($record.ScriptStackTrace)
+    }
+}
 $utf8 = [Text.UTF8Encoding]::new($false)
 $OutputEncoding = $utf8
 try { [Console]::InputEncoding = $utf8 } catch { }
@@ -22,7 +35,7 @@ try {
             if ($_.FullyQualifiedErrorId -notin 'NativeCommandError', 'NativeCommandErrorMessage') {
                 $reported = $true
             }
-            [Console]::Error.WriteLine($_.ToString())
+            Write-AgyWinRecord $_
         } else {
             Write-Output -NoEnumerate -InputObject $_
         }
@@ -31,7 +44,7 @@ try {
     if (-not $ok -and $LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($reported -or -not $ok) { exit 1 }
 } catch {
-    [Console]::Error.WriteLine($_.ToString())
+    Write-AgyWinRecord $_
     exit 1
 }
 exit 0
