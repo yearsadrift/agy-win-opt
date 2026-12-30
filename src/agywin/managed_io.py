@@ -48,6 +48,18 @@ def identity(handle):
     )
 
 
+_set_info = ct.WinDLL("kernel32", use_last_error=True).SetFileInformationByHandle
+_set_info.argtypes = [wt.HANDLE, ct.c_int, wt.LPVOID, wt.DWORD]
+_set_info.restype = wt.BOOL
+
+
+def delete_on_close(f):
+    """FileDispositionInfo 绑定已验证的句柄，避免关闭后按路径重开删除。"""
+    flag = wt.BOOL(True)
+    if not _set_info(msvcrt.get_osfhandle(f.fileno()), 4, ct.byref(flag), ct.sizeof(flag)):
+        raise ct.WinError(ct.get_last_error())
+
+
 _security = ct.WinDLL("advapi32", use_last_error=True).GetFileSecurityW
 _security.argtypes = [wt.LPCWSTR, wt.DWORD, wt.LPVOID, wt.DWORD, ct.POINTER(wt.DWORD)]
 _security.restype = wt.BOOL

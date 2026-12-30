@@ -6,17 +6,24 @@ import re
 import unicodedata
 
 from .common import DEFAULTS
-from .encoding import signature
+from .encoding import line_range, read_handle, signature
 
 BEGIN = re.compile(r"-----BEGIN [\w -]{0,64}PRIVATE KEY-----", re.I)
 END = re.compile(r"-----END [\w -]{0,64}PRIVATE KEY-----", re.I)
+URL_AUTH = re.compile(r"([a-z][a-z0-9+.-]{0,31}://)[^\s/:@]+:[^\s/@]+@", re.I)
+URL_FRAGMENT = re.compile(r"([a-z][a-z0-9+.-]{0,31}://)(?:[^\s/:@]+:[^\s/@]*|[^\s/:@]{192,})$", re.I)
+HEADER = re.compile(r"""\b((?:proxy-)?authorization["']?\s*[:=]\s*)[^\r\n]+""", re.I)
+TOKEN = re.compile(r"\b(?:(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[baprs]-)[\w.-]{8,}"
+                   r"|(?:AKIA|ASIA)[A-Z0-9]{16}\b)")
+LABEL = (r"""\b(?:authorization|api[_-]?key|(?:access|refresh|auth|id)[_-]?token|"""
+         r"""password|passwd|(?:client[_-]?)?secret|token|private[_-]?key)["']?""")
+INCOMPLETE = re.compile(rf"""(?:{LABEL}\s*(?:[:=]\s*)?|\bbearer\s*)$""", re.I)
 SECRET = re.compile(
-    r"""(?P<key>\b(?:authorization|api[_-]?key|(?:access|refresh|auth|id)[_-]?token|"""
-    r"""password|passwd|(?:client[_-]?)?secret|token|private[_-]?key)["']?\s*[:=]\s*"""
+    rf"""(?P<key>{LABEL}\s*[:=]\s*"""
     r"""(?:(?:bearer|basic|token)\s+)?|\bbearer\s+)"""
-    r"""(?P<value>"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|[^\s,;}"']+)""", re.I)
+    r"""(?P<value>"(?:\\.|[^"\\])*(?:"|\\?$)|'(?:\\.|[^'\\])*(?:'|\\?$)|[^\s,;}"']+)""", re.I)
 ZERO = re.compile(
-    r"(?<![\w.])0\s*(?:(?:errors?|fail(?:ed|ures?)?)(?:\(s\))?(?!\w)|个?\s*(?:错误|失败|异常))"
+    r"(?<![\w.])0\s*+(?:(?:errors?|fail(?:ed|ures?)?)(?:\(s\))?(?!\w)|(?:个\s*)?(?:错误|失败|异常))"
     r"|\b(?:failed|failures?|errors?)\s*[:=]\s*0(?![\w.])"
     r"|\bno\s+(?:errors?|failures?)\b|(?:错误|失败|异常)\s*[:：=]\s*0(?!\d)", re.I)
 ERROR = re.compile(
@@ -30,6 +37,7 @@ HINTS = ("err", "fail", "fatal", "panic", "traceback", "exception", "caused", "r
 CODES = re.compile(r"[tc]s\d")
 SCAN = DEFAULTS["maxLineChars"]
 DISPLAY = 768
+MASK_DIGITS = str.maketrans("123456789", "000000000")
 
 
 def redact(match):
@@ -40,11 +48,22 @@ def redact(match):
     return key + "[REDACTED]"
 
 
+def token_hint(text):
+    # 批量快路径和单帧使用同一前缀筛选，避免逐个前缀扫描整块。
+    return (("_" in text and ("gh" in text or "github_pat_" in text))
+            or ("A" in text and ("AKIA" in text or "ASIA" in text))
+            or ("-" in text and (("g" in text and "glpat-" in text)
+                                 or ("k" in text and "sk-" in text)
+                                 or "xox" in text)))
+
+
 class Filter:
     """跨块维护定长状态。控制串只丢弃，不缓存负载。"""
     def __init__(self):
         self.state = ""
         self.private = False
+        self.pending = self.bridge = ""
+        self.hidden = False
         self.truncated = False
         self.length = 0
 
@@ -82,13 +101,14 @@ class Filter:
                 self.state = "csi"
             elif c in "\x90\x98\x9d\x9e\x9f":
                 self.state = "string"
+            elif c == "\t":
+                out.append(" ")
             elif unicodedata.category(c) not in ("Cc", "Cf"):
                 out.append(c)
             self.length = 0
         return "".join(out)
 
-    def apply(self, line):
-        line = self.terminal(line)
+    def sanitize(self, line, partial):
         if self.private:
             end = END.search(line)
             if not end:
@@ -97,17 +117,106 @@ class Filter:
             line = line[end.end():]
         folded = line.lower()
         if "private key" in folded:
-            begin = BEGIN.search(line)
-            if begin:
-                self.private = not END.search(line, begin.end())
-                line = line[:begin.start()] + "[REDACTED]"
+            pieces: list[str] = []
+            pos = 0
+            while begin := BEGIN.search(line, pos):
+                pieces.extend((line[pos:begin.start()], "[REDACTED]"))
+                end = END.search(line, begin.end())
+                if not end:
+                    self.private = True
+                    pos = len(line)
+                    break
+                pos = end.end()
+            if pieces:
+                line = "".join(pieces) + line[pos:]
+        if "://" in line:
+            line = URL_AUTH.sub(r"\1[REDACTED]@", line)
+            if partial:
+                line = URL_FRAGMENT.sub(r"\1[REDACTED]", line)
+        if "authorization" in folded:
+            line = HEADER.sub(r"\1[REDACTED]", line)
         if "=" in line or ":" in line or "bearer" in folded:
             line = SECRET.sub(redact, line)
+        if token_hint(line):
+            line = TOKEN.sub("[REDACTED]", line)
         return line, folded
+
+    def apply(self, part, last=True, cr=False):
+        # 重叠区保留去控制串后的原文，拼接后统一识别 BEGIN、END 和凭据。
+        bridge = self.bridge
+        line = bridge + self.pending + self.terminal(part)
+        self.bridge = self.pending = ""
+        was_private = self.private
+        value, folded = self.sanitize(line, not last or cr)
+        if was_private and not self.private and (end := END.search(line)):
+            # END 之前的正文不能再次作为下一窗的明文前缀。
+            line = line[end.end():]
+            bridge = ""
+        if bridge and not was_private and not self.private and value.startswith(bridge):
+            # 裸 CR 既可能拆开一个词，也可能紧接新帧的首个凭据。
+            frame = value[len(bridge):]
+            if ":" in frame or "=" in frame or "bearer" in frame.lower() or token_hint(frame):
+                value = bridge + self.sanitize(frame, not last or cr)[0]
+        masked = self.hidden
+        sensitive = self.private or "[REDACTED]" in value
+        if not last or cr:
+            sensitive |= bool(INCOMPLETE.search(line.rstrip()[-128:]))
+        if not last:
+            # 即使此窗已隐藏，尾部也可能是另一段 PEM 的开头或结尾。
+            self.pending = line[-256:]
+            if not sensitive:
+                value = value[:-256]
+            self.hidden = masked or sensitive
+        else:
+            self.hidden = cr and (masked or sensitive)
+            if cr:
+                self.bridge = line[-256:]
+        if masked:
+            return "", ""
+        if bridge:
+            value = value[len(bridge):] if value.startswith(bridge) else "[REDACTED]"
+        return value, folded
 
 
 def clean(line):
     return Filter().apply(line)[0]
+
+
+def safe_read(src, out, info, lines):
+    """从流首扫描，选区外仍推进 PEM、控制串和凭据状态。"""
+    start, end = line_range(lines)
+    redactor = Filter()
+    index = 1
+    pending = ""
+
+    def emit(part, separator=None):
+        text, _ = redactor.apply(part, separator is not None, separator == "\r")
+        if index >= start and (end is None or index <= end):
+            out.write((text + (separator or "")).encode())
+
+    class Writer:
+        def write(self, chunk):
+            nonlocal pending, index
+            text = pending + chunk.decode("utf-8")
+            pending = ""
+            if chunk and text.endswith("\r"):
+                text, pending = text[:-1], "\r"
+            offset = 0
+            for match in BREAK.finditer(text):
+                while match.start() - offset > SCAN:
+                    emit(text[offset:offset+SCAN])
+                    offset += SCAN
+                emit(text[offset:match.start()], match[0])
+                index += 1
+                offset = match.end()
+            while len(text) - offset > SCAN:
+                emit(text[offset:offset+SCAN])
+                offset += SCAN
+            pending = text[offset:] + pending
+
+    read_handle(src, Writer(), info=info)
+    if pending:
+        emit(pending, "")
 
 
 def find_error(value, folded):
@@ -134,10 +243,11 @@ class Preview:
         self.first_error = None
         self.previous = None
         self.previous_hit = False
+        self.plain_batches: deque[str] = deque(maxlen=4)
         self.follow = self.matches = self.lines = self.frames = 0
         self.in_line = self.matched = self.skip_lf = False
         self.issue = self.offset = None
-        self.clipped = self.finished = self.hidden = False
+        self.clipped = self.finished = False
         self.text_size = 0
         self.filter = Filter()
 
@@ -174,6 +284,8 @@ class Preview:
         if self.skip_lf and text:
             if text.startswith("\n"):
                 text = text[1:]
+                self.filter.bridge = ""
+                self.filter.hidden = False
                 self.end_line()
             self.skip_lf = False
         if text:
@@ -190,35 +302,51 @@ class Preview:
             else:
                 pos = 0
                 for match in BREAK.finditer(text):
-                    self.frame(text[pos:match.start()])
+                    self.frame(text[pos:match.start()], cr=match[0] == "\r")
                     if match[0].endswith("\n"):
                         self.end_line()
                     pos = match.end()
                 self.append(text[pos:])
         if final:
             self.finished = True
-            if self.fragment or self.window or self.overlap:
+            if self.fragment or self.window or self.overlap or self.filter.pending:
                 self.frame("")
             if self.in_line:
                 self.end_line()
 
     def batch(self, parts, text):
         """整块排除诊断、位置、凭据和控制序列后，只处理可见首尾。"""
-        if (len(parts) < 12 or self.mode != "diagnostic" or self.follow or self.in_line
+        if (len(parts) < 12 or self.mode != "diagnostic" or self.in_line
                 or self.window or self.overlap or self.filter.state or self.filter.private
-                or not text.isascii() or not parts[0].isascii()):
+                or self.filter.pending or self.filter.bridge or self.filter.hidden):
+            return False
+        # 与 frame 的相邻重复行分支等价。只复用已完整处理且没有跨行状态的行。
+        if self.previous is not None and parts.count(self.previous) == len(parts):
+            self.lines += len(parts)
+            self.frames += len(parts)
+            if self.previous_hit:
+                self.matches += len(parts)
+            self.clipped = True
+            return True
+        if self.follow or not text.isascii() or not parts[0].isascii():
             return False
         # 首行可能有上一块的前缀。
         lines = "\n".join(parts) + "\n"
-        if (not lines.replace("\n", "").isprintable() or ":" in lines or "=" in lines
-                or "#" in lines or "-->" in lines):
-            return False
-        folded = lines.lower()
-        if (any(k in folded for k in HINTS) or "bearer" in folded or "private key" in folded
-                or folded.count("ts") != folded.count("ts\n") or folded.count("cs") != folded.count("cs\n")
-                or "file " in folded or "at " in folded or "\ne " in folded
-                or folded.lstrip().startswith("e ") or max(map(len, parts)) > DISPLAY):
-            return False
+        # 以下排除条件均不依赖 ASCII 数字取值。仅缓存通过全部检查的块，
+        # 比较完整字符串，输出仍使用本次原文。控制串、私钥及凭据永不入缓存。
+        shape = lines.translate(MASK_DIGITS)
+        if shape not in self.plain_batches:
+            if (not lines.replace("\n", "").isprintable() or ":" in lines or "=" in lines
+                    or "#" in lines or "-->" in lines or token_hint(lines)):
+                return False
+            folded = lines.lower()
+            if (any(k in folded for k in HINTS) or "bearer" in folded or "private key" in folded
+                    or folded.count("ts") != folded.count("ts\n") or folded.count("cs") != folded.count("cs\n")
+                    or "file " in folded or "at " in folded or "\ne " in folded
+                    or folded.lstrip().startswith("e ") or max(map(len, parts)) > DISPLAY):
+                return False
+            if len(shape) <= DEFAULTS["chunkBytes"] + DISPLAY:
+                self.plain_batches.append(shape)
         self.lines += len(parts)
         self.frames += len(parts)
         self.clipped = True
@@ -241,13 +369,10 @@ class Preview:
             pos += SCAN
         self.fragment = part[pos:]
 
-    def scan(self, part, last):
-        value, folded = self.filter.apply(part)
-        if self.hidden:
-            return
+    def scan(self, part, last, cr=False):
+        value, folded = self.filter.apply(part, last, cr)
         if self.overlap:
             value = self.overlap + value
-            value = SECRET.sub(redact, value)
             folded = value.lower()
         if not self.window:
             self.window = value[:SCAN if self.mode == "text" else DISPLAY]
@@ -257,31 +382,27 @@ class Preview:
         if not last:
             self.clipped = True
             self.overlap = value[-256:]
-            # 不能从被截断的凭据值中间恢复展示。
-            if "[REDACTED]" in value or BEGIN.search(value):
-                self.hidden = True
 
-    def frame(self, part):
+    def frame(self, part, cr=False):
         self.frames += 1
         self.in_line = True
         self.append(part)
         line, self.fragment = self.fragment, ""
-        if (self.mode == "diagnostic" and not self.window and not self.overlap
-                and not self.filter.state and not self.filter.private and line == self.previous):
+        cacheable = not (cr or self.window or self.overlap or self.filter.private or self.filter.state
+                         or self.filter.bridge or self.filter.hidden or self.filter.pending)
+        if self.mode == "diagnostic" and cacheable and line == self.previous:
             if self.previous_hit and not self.matched:
                 self.matches += 1
                 self.matched = True
             self.clipped = True
             return
-        cacheable = not (self.window or self.overlap or self.filter.private or self.filter.state)
-        self.scan(line, True)
+        self.scan(line, True, cr)
         self.previous = line if cacheable and not self.filter.state and not self.filter.private else None
         self.previous_hit = bool(self.hit)
         value = self.window if self.mode == "text" else self.hit or self.window.strip()
         matched_value = self.hit
         self.clipped |= len(line) > DISPLAY
         self.window = self.hit = self.overlap = ""
-        self.hidden = False
         if not value:
             return
         if self.previous_hit:

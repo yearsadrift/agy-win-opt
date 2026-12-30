@@ -32,6 +32,7 @@ $rc = $LASTEXITCODE
 $r = $run | ConvertFrom-Json
 & $py @aw show $r.id --meta
 & $py @aw show $r.id --encoding utf-8 --tail 20
+& $py @aw show $r.id --safe --encoding utf-8 --lines 20:40
 & $py @aw show $r.id --stderr --errors
 ```
 
@@ -39,7 +40,8 @@ $r = $run | ConvertFrom-Json
 - 工作区 ps1 通过 pwsh -NoProfile -NonInteractive -File 在独立子进程内初始化 UTF-8 并转发参数。脚本显式写原生字节时仍按自己的契约。cmd 和 bat 使用 cmd /d /v:off /s /c，拒绝可能二次解释的动态字符或过长参数。含此类内容走普通 exe 或输入文件。
 - --pipeline 接收工作区内 JSON 文件，内容为 1–16 个字符串 argv 数组。运行前校验全部阶段。最终 stdout 及各段 stderr 分开，前段使用 stderr1、stderr2，末段名为 stderr。中间 stdout 直连且不另外复制。
 - Windows 使用 CPython 3.14 自带 _winapi、ctypes 和 msvcrt。使用 STARTUPINFOEX 的 JOB_LIST 和 HANDLE_LIST，复制三条流的句柄并在创建挂起进程时加入 Job。属性不支持时降级为挂起后分配。全部阶段创建成功后下游先恢复。查看 created、resumed、exited、failedStage（从零起）和 sideEffectsUncertain。无法加入作业时终止本次挂起进程。只用于一次性命令，最后关闭 Job，包含持有管道的孙进程。外部传输消费者仍须持续读取 raw 输出。
-- 超时从子进程准备阶段开始计时。--timeout 默认 600 秒。--idle 仅按执行器可见的 stdout/stderr 活动计算，默认 0 关闭。两个值均可用 0 禁用。独立看门线程终止作业，读取线程收到字节即更新静默时钟。terminationConfirmed 和 unconfirmedPids 记录进程确认结果。delivery 单独报告流交付，排空共用截止时间。磁盘或外部接收端阻塞时无法提供硬实时截止。
+- 总超时从执行器开始准备时计时，包含捕获初始化、运行区锁等待和创建管道。--timeout 默认 600 秒。--idle 仅按执行器可见的 stdout/stderr 活动计算，默认 0 关闭。两个值均可用 0 禁用。读取或交付队列阻塞时标记 backpressure，暂停静默判定，仍执行总超时。磁盘或外部接收端阻塞时无法提供硬实时截止。
+- Ctrl+C 请求取消，显式停止 Job、限时确认进程树退出、排空管道并提交存证。整体返回 130，status 为 cancelled，cancelled 为 true，cancelReason 为 KeyboardInterrupt。stages 保留各阶段的 jobAssignment 和观察到的原始退出码。terminationScope 为 job 或 none。Job 终止确认要求直接阶段已退出、unconfirmedPids 为空且 jobActiveProcesses 为 0。查询失败时活动数为 null，terminationConfirmed 为 false。delivery 和 drainReason 分别给出交付结果和排空原因。副作用不确定时检查 sideEffectsUncertain。
 - 正常保留原码。上游实际错误优先于末段成功。所有阶段的原码、语义和整体状态分别返回。工具语义表见 config/exit-codes.json。超时 124，执行器异常 125。目标程序也可能返回同码，需要看状态。NTSTATUS 的元数据按无符号 32 位记录，PowerShell 可按有符号数显示。
 - 运行前选择 --mode raw、text 或 diagnostic。raw 默认原样透传两条标准流，避免合并 stderr、对象管道和终端显示污染。结构数据可显式加 --data json、ndjson、csv、xml、binary，使模式误选直接报错。text 返回有界可读预览。diagnostic 额外保留首错、近期错误、栈和首尾片段。预览会对空行、进度和控制序列做展示处理。每流上限 8192 字符，超长行分窗扫描并在命中附近截取，firstError 另存首个命中片段，issueOffset 为零基字节偏移。
 - 该程序无法撤销外部副作用，也不会自行重跑。退出 0 不代表任意工具的业务结果正确。调用方应另行核对业务产物或协议终止事件。
@@ -48,6 +50,10 @@ $r = $run | ConvertFrom-Json
 
 默认写入 STATE_ROOT/runs/<id>。使用 --area name 时切换为 .sandbox/name/runs/<id>，源码下的命名沙箱在仓库内，安装后的命名沙箱在 AgyWin 下。id 为 32 位小写十六进制。raw 的两条流中都不插入 id。并发时在调用前生成唯一 --run-id，随后按 id 查询。latest 仅适用于无并发的情况。已有目录阻止重复使用同一标识符，过期后不能依赖它防重。
 
-每区默认最多 512 条有效记录。清单不符或元数据损坏时跳过回收并通过 storageWarnings 报告，孤儿文件计入容量。单一存储区的原始流文件合计默认限 1 GiB，默认保留 24 小时。--max-bytes 和 --hours 覆盖本次对整个区域的回收策略。启动新的有存储任务时检查过期与容量，接近上限时在锁内复核。没有定时后台删除。原始流之外的元数据不计入此容量。每流保存 receivedBytes、storedBytes、receivedSha256、storedSha256 和 captureStatus。show 持有读租约并校验已存前缀。--tail 在同一只读句柄上合并哈希与检查，再读取指定行。配额或 I/O 失败通过 capture 反映，结果可能只保留前缀。捕获无法开始时不启动命令。
+每区默认最多 512 条、原始流合计 1 GiB、留存 24 小时。孤儿也占配额，正常元数据不计入流容量。--max-bytes 必须为正且不能超过区域上限，--hours 可设为 0 至区域留存上限，只能缩短本项目的留存。按需回收在区域锁内进行。容量紧张时，可按时间回收其他项目已超过区域留存期的记录。保留其他项目未过期记录、租约占用项、归属不明或内容漂移项。见[回收预演](transactions.md#运行存证管理)。
+
+捕获无法初始化时不启动命令，capture 为 init_failed，容量不足返回 125，准备超时返回 124。命令启动后的存储异常与业务退出码分开报告。quota 表示容量用尽，short_write 表示短写，incomplete 表示交付或终止未确认等情况。查看 storageWarnings 中的 evidence_drift 等警告。每流分别保存 receivedBytes、storedBytes、receivedSha256、storedSha256 和 captureStatus。新建流还保存 volumeSerial 和 fileId。补读和回收均核对已存前缀长度、摘要及可用身份，兼容没有身份字段的旧记录。
+
+show 持有读租约。--tail 在同一只读句柄上合并哈希与检查，再读取指定行。--safe 可与 --lines 或 --tail 组合，从流首推进控制串与 PEM 状态，仅输出选中行的脱敏文本。--safe 与 --raw 互斥。--raw 仍输出已存原始字节。补读不完整存证的已存前缀后返回 125，可用 --meta 查询取消和捕获状态。
 
 --no-store 不生成运行目录，--sensitive 限制在预览模式且禁落盘。--redact-strict 禁存盘并隐藏输出正文。预览对常见 token、密码和认证头做启发式脱敏。默认原始日志不脱敏。敏感任务不要在 argv 中传递秘密，且避免把原文送入模型。子进程自己的文件与网络行为不受此选项控制。

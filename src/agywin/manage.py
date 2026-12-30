@@ -200,24 +200,45 @@ class Transaction(Targets):
         check_manifest(value, self.name)
         return value
 
+    def marker_stage(self, info):
+        return self.pending.with_name(".pending-" + info["id"])
+
     def mark(self, info):
         def record(token):
             info["marker"] = token
             self.persist(info)
 
-        stage = self.pending.with_name(".pending-" + info["id"])
+        stage = self.marker_stage(info)
         publish_marker(self.pending, data({"id": info["id"]}), None, stage, record, base=self.state)
 
-    def pending_id(self):
+    def check_control(self, stage=None):
+        if stat_or_none(self.state) is not None:
+            allowed = {p.name for p in (self.active, self.pending, self.transactions, stage) if p}
+            for child in self.state.iterdir():
+                if child.name not in allowed:
+                    raise Corrupt("未知控制文件 " + child.name)
+
+    def pending_id(self, *, recovering=False):
         evidence, raw = read_file(self.pending, self.state)
         if raw is None:
+            if not recovering:
+                self.check_control()
             return None
         tx = json.loads(raw)["id"]
         self.archive(tx)
         if raw != data({"id": tx}):
             raise Corrupt("pending 标记损坏")
-        if self.load_tx(tx)["marker"] != evidence:
+        info = self.load_tx(tx)
+        if info["marker"] != evidence:
             raise Conflict("pending 标记归属冲突")
+        owner = info["owner"]
+        stage = None
+        if info["phase"] != State.CLEANUP_PENDING:
+            undo = owner["undoStarted"]
+            if (undo and not owner["undone"] and owner["restored"] or
+                    not undo and owner["started"] and not owner["done"] and owner["published"]):
+                stage = self.stage(info, OWNER, undo)
+        self.check_control(stage)
         return tx
 
     def chain(self, old, *, closing=False):
@@ -241,8 +262,9 @@ class Transaction(Targets):
             old = info["old"]
         return history
 
-    def check_history(self, history, pending):
+    def check_history(self, history, pending, *, collect=False):
         live = {item["id"] for item in history}
+        orphans: list[dict] = []
         if stat_or_none(self.transactions) is not None:
             for path in self.transactions.iterdir():
                 if path.suffix != ".json":
@@ -250,7 +272,10 @@ class Transaction(Targets):
                 if path.stem not in live and path.stem != pending:
                     archived = self.load_tx(path.stem)
                     if not archived["closed"]:
-                        raise Corrupt("缺少归属或发现游离事务")
+                        if not collect or orphans:
+                            raise Corrupt("缺少归属或发现游离事务")
+                        orphans.append(archived)
+        return orphans
 
     def verify_files(self, state):
         ids = state["identities"] if state else {}
@@ -285,7 +310,9 @@ class Transaction(Targets):
                 if pending:
                     info = self.load_tx(pending)
                     phase = State(info["phase"])
-                    if phase != State.CLEANUP_PENDING:
+                    if phase == State.CLEANUP_PENDING:
+                        self.check_cleanup(info)
+                    else:
                         self.preflight(info)
                     return State.ROLLING_BACK if phase == State.ACTIVE else phase
                 return State.ACTIVE if self.verify_internal() else State.EMPTY
@@ -460,11 +487,11 @@ class Transaction(Targets):
             raise Corrupt("提交标记漂移")
         self.pending.unlink()
 
-    def check_dirs(self, info):
+    def check_dirs(self, info, *, cleaning=False):
         for item, expected in info["createdDirs"].items():
             path = self.directory(item)
             actual = directory_id(path, path)
-            if actual != expected:
+            if actual != expected and not (cleaning and actual is None):
                 raise Conflict("目录身份冲突 " + item)
 
     def clean_dirs(self, info):
@@ -486,6 +513,8 @@ class Transaction(Targets):
         # chain 先完整遍历（visited、深度、校验和、备份及前驱），再允许首次删除。
         history = self.chain(old, closing=True)
         for item in history:
+            self.check_dirs(item, cleaning=True)
+        for item in history:
             self.clean_dirs(item)
             if not item["closed"]:
                 item["closed"] = True
@@ -497,12 +526,31 @@ class Transaction(Targets):
         self.persist(info)
         self.complete_cleanup(info)
 
-    def complete_cleanup(self, info):
+    def check_cleanup(self, info):
         result = info["finish"]
         state = result["manifest"]
         check_manifest(state, self.name)
         self.require(self.active, result["owner"])
         self.verify_files(state)
+        removing = result["uninstall"]
+        old = info["old"]
+        if state:
+            if not old or state["transaction"] != old["transaction"]:
+                raise Corrupt("清理前驱不一致")
+            # 更新 live 后仍可能硬退出。仅允许重绑前或重绑后的完整链。
+            previous = self.load_tx(old["transaction"])
+            if receipt(previous) == dict(manifest=state, owner=result["owner"]):
+                old = state
+        history = self.chain(old, closing=removing)
+        self.check_history(history, info["id"])
+        for item in history:
+            self.check_dirs(item, cleaning=removing)
+        self.check_dirs(info, cleaning=True)
+
+    def complete_cleanup(self, info):
+        self.check_cleanup(info)
+        result = info["finish"]
+        state = result["manifest"]
         if result["uninstall"]:
             self.cleanup_history(info["old"])
         else:
@@ -536,7 +584,10 @@ class Transaction(Targets):
             tmp = self.stage(info, key, undo)
             token = read_file(tmp, self.boundary(tmp))[0]
             if token is not None:
-                if token != item[field] or token == actual:
+                if (token != item[field] or token == actual
+                        or not item["undoStarted" if undo else "started"]
+                        or item["undone" if undo else "done"]
+                        or (not undo and item["undoStarted"])):
                     raise Conflict("暂存文件归属不明 " + str(tmp))
                 staged.append((tmp, token))
         if item["undoStarted"] and actual == item["restored"]:
@@ -554,7 +605,10 @@ class Transaction(Targets):
         raise Conflict("拒绝恢复无法证明归属的目标 " + key)
 
     def preflight(self, info):
-        self.chain(info["old"])
+        history = self.chain(info["old"])
+        self.check_history(history, info["id"])
+        for member in history:
+            self.check_dirs(member)
         self.check_dirs(info)
         staged: list[tuple] = []
         current = {
@@ -613,17 +667,73 @@ class Transaction(Targets):
             owner = self.publish(info, OWNER, info["owner"], blob, owner, undo=True)
         self.start_cleanup(info, state, owner)
 
+    def recover_unmarked(self):
+        # 无 pending 时绝不重放。只有尚未开始的首份归档可以关闭。
+        state = self.ownership()
+        history = self.chain(state)
+        orphans = self.check_history(history, None, collect=True)
+        head = history[0] if history else None
+        info = orphans[0] if orphans else head
+        if info is None:
+            self.verify_internal()
+            return dict(status="NoChange", state=State.EMPTY)
+        stage = self.marker_stage(info)
+        self.check_control(stage)
+        marker = None
+        if stat_or_none(stage) is not None:
+            marker = info.get("marker")
+            if checksum(marker) != sha(data({"id": info["id"]})):
+                raise Corrupt("pending 暂存缺少凭据")
+            self.require(stage, marker)
+        if not orphans and not marker:
+            self.verify_internal()
+            return dict(status="NoChange", state=State.ACTIVE)
+        owner = receipt(head)["owner"] if head else None
+        self.require(self.active, owner)
+        for member in history:
+            self.check_dirs(member)
+        if orphans:
+            new = info["new"]
+            if new is not None:
+                files = new["files"]
+                ids = state["identities"] if state else {}
+                if (new["area"] != self.name or new["owner"] != "agy-win-opt"
+                        or not re.fullmatch("[a-f0-9]{64}", new["release"])
+                        or files.get(POINTER) != sha(data({"release": new["release"]}))
+                        or not any(k.startswith("releases/" + new["release"] + "/") for k in files)
+                        or new["identities"] != {k: v for k, v in ids.items() if k in files}):
+                    raise Corrupt("游离事务初始清单损坏")
+            if (info["phase"] != (State.APPLYING if new else State.UNINSTALLING)
+                    or info["old"] != state or info["createdDirs"]
+                    or "finish" in info or "live" in info
+                    or info["owner"] != step(checksum(owner), None, owner)):
+                raise Corrupt("游离事务并非初始归档")
+            for item in [*info["changes"].values(), info["owner"]]:
+                if (any(item[k] is not False for k in ("started", "done", "undoStarted", "undone"))
+                        or item["published"] is not None or item["restored"] is not None):
+                    raise Corrupt("游离事务已有操作")
+            _, stages = self.preflight(info)
+            if stages:
+                raise Conflict("游离事务存在目标暂存")
+        self.verify_files(state)
+        if marker:
+            self.require(stage, marker)
+            stage.unlink()
+        if orphans:
+            info["closed"] = True
+            self.persist(info)
+        self.verify_internal()
+        return dict(status="Recovered", transaction=info["id"],
+                    state=State.ACTIVE if state else State.EMPTY)
+
     def rollback(self, recover=False, tx=None):
         with serialized(self.base):
             if recover:
                 if tx is not None:
                     raise ValueError("Recover 不接受事务标识")
-                tx = self.pending_id()
+                tx = self.pending_id(recovering=True)
                 if tx is None:
-                    state = self.verify_internal()
-                    return dict(
-                        status="NoChange", state=State.ACTIVE if state else State.EMPTY
-                    )
+                    return self.recover_unmarked()
                 info = self.load_tx(tx)
             else:
                 active = self.verify_internal()
@@ -710,15 +820,11 @@ class Host(Transaction):
             raise Corrupt("非规范宿主目录")
         return checked(path, path)
 
-    def pending_id(self):
+    def pending_id(self, *, recovering=False):
         for path in (self.host, self.state, self.transactions, self.integration,
                      self.integration / "rules", self.integration / "skills"):
             directory_id(path, path)
-        if stat_or_none(self.state) is not None:
-            for child in self.state.iterdir():
-                if child not in (self.active, self.pending, self.transactions):
-                    raise Corrupt("未知控制文件 " + child.name)
-        return super().pending_id()
+        return super().pending_id(recovering=recovering)
 
     def payload(self, source):
         flags = sys.flags
@@ -741,7 +847,8 @@ def main(argv):
     parser = Parser(allow_abbrev=False)
     parser.add_argument(
         "action",
-        choices=("Plan", "Apply", "Uninstall", "Rollback", "Recover", "Verify", "Doctor"),
+        choices=("Plan", "Apply", "Uninstall", "Rollback", "Recover", "Verify", "Doctor",
+                 "RunsPlan", "RunsPrune"),
     )
     roots = parser.add_mutually_exclusive_group()
     roots.add_argument("--area")
@@ -751,14 +858,19 @@ def main(argv):
     parser.add_argument("--plan-id")
     parser.add_argument("--transaction")
     parser.add_argument("--uninstall", action="store_true")
+    parser.add_argument("--expired", action="store_true")
+    parser.add_argument("--project")
+    parser.add_argument("--run-id")
     args = parser.parse_args(argv)
+    runs = args.action in ("RunsPlan", "RunsPrune")
     if (
-        (args.quick and args.action != "Doctor")
+        (not runs and (args.expired or args.project is not None or args.run_id is not None))
+        or (args.quick and args.action != "Doctor")
         or (args.host_plan and (args.action != "Plan" or args.uninstall))
         or (args.transaction is not None and args.action != "Rollback")
         or args.uninstall
         and args.action != "Plan"
-        or (args.plan_id is not None) != (args.action in ("Apply", "Uninstall"))
+        or (args.plan_id is not None) != (args.action in ("Apply", "Uninstall", "RunsPrune"))
     ):
         raise ValueError("操作与参数不匹配")
     if args.action == "Doctor" and not args.host:
@@ -766,6 +878,10 @@ def main(argv):
 
         return doctor(args.quick, args.area)
     box = Host() if args.host or args.host_plan else Sandbox(args.area)
+    if runs:
+        from .store import manage_runs
+
+        return manage_runs(box.base, args)
     with serialized(box.base):
         try:
             if args.action == "Plan":

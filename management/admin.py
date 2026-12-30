@@ -1,4 +1,4 @@
-"""统一机器入口，导入和解析错误均输出一条 JSON。"""
+"""部署与 RunsPlan/RunsPrune 的统一入口，导入和解析错误均输出一条 JSON。"""
 
 import json
 from pathlib import Path

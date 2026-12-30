@@ -16,6 +16,22 @@ ROOTS = (
     "Caused by: IOException: root-java",
 )
 SEED = 20261229
+REPEATED = tuple(f"error: root-duplicate-{i}" for i in range(4))
+
+
+def slow_log(size, kind):
+    if kind == "long_line":
+        suffix = b" error: root-long-line\n"
+        block = b"." * 65536
+    else:
+        suffix = b""
+        block = b"".join(line.encode().ljust(255) + b"\n" for line in REPEATED) * 64
+    remaining = size - len(suffix)
+    while remaining:
+        remaining -= os.write(1, block[:remaining])
+    if suffix:
+        os.write(1, suffix)
+    sys.exit(1)
 
 
 def log(size, varied=False):
@@ -48,6 +64,8 @@ if __name__ == "__main__":
     cmd, *rest = sys.argv[1:]
     if cmd in ("log", "varied"):
         log(int(rest[0]), cmd == "varied")
+    elif cmd in ("long_line", "many_errors"):
+        slow_log(int(rest[0]), cmd)
     elif cmd == "dual":
 
         def emit(fd):

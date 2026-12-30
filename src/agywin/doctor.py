@@ -1,11 +1,7 @@
 """Doctor 只读宿主固定白名单与本项目，不启动 agy，不扫描用户工作树。"""
 
-import ctypes
 import json
-import mmap
 import os
-from pathlib import Path
-import platform
 import re
 import subprocess as sp
 import sys
@@ -19,7 +15,6 @@ from .common import (
     LOCAL,
     TOOLS,
     checked,
-    digest,
     lexical,
     local,
     open_file,
@@ -224,64 +219,8 @@ def probes(env):
 
 
 def agy_surface(quick):
-    g = Path.home() / ".gemini"
-    cfg, cli = g / "config", g / "antigravity-cli"
-
-    settings = safe_json(cfg / "config.json").get("userSettings", {})
-
-    def entries(p):
-        if stat_or_none(checked(p, g)) is not None:
-            yield from p.iterdir()
-
-    def dirs(p):
-        return sum(
-            1
-            for d in entries(p)
-            if not d.is_junction() and not d.is_symlink() and d.is_dir()
-        )
-
-    out = {
-        "appPresent": APP.is_file(),
-        "cliPresent": CLI.is_file(),
-        "rules": sum(1 for d in entries(cfg / "rules") if d.suffix.lower() == ".md"),
-        "skills": dirs(cfg / "skills"),
-        "plugins": dirs(cfg / "plugins"),
-        "cliSkills": dirs(cli / "skills"),
-        "sharedHooks": len(safe_json(cfg / "hooks.json")),
-        "mcpServers": len(safe_json(cfg / "mcp_config.json").get("mcpServers", {})),
-        "app": {
-            k: settings.get(k)
-            for k in (
-                "permissionPreset",
-                "enableTerminalSandbox",
-                "nonWorkspaceFileAccessPolicy",
-                "autoExecutionPolicy",
-            )
-        },
-        "cliPermission": safe_json(cli / "settings.json").get("toolPermission"),
-    }
-    if not quick and CLI.is_file():
-        out["cliSha256"] = digest(CLI, CLI.parent)
-        with (
-            open_file(CLI, base=CLI.parent) as f,
-            mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as b,
-        ):
-            out["binaryMarkersOnly"] = [s for s in FLAGS if b.find(s.encode()) >= 0]
-        logs = sorted(
-            (p for p in entries(cli / "log") if p.match("cli-*.log")), reverse=True
-        )[:10]
-        evidence = set()
-        for path in logs:
-            if not path.is_symlink():
-                with open_file(path, base=cli) as file:
-                    evidence.update(
-                        re.findall(
-                            rb"Language server version: [\d.]+|loaded \d+ named hooks from \d+ hooks\.json",
-                            file.read(512 * 1024),
-                        )
-                    )
-        out["historicalEvidence"] = sorted(line.decode() for line in evidence)
-    return out
+    """仅报告两个固定程序路径，不读取用户配置或历史日志。"""
+    return {"appPresent": APP.is_file(), "cliPresent": CLI.is_file()}
 
 
 def resolution(path):
@@ -363,6 +302,23 @@ def managed_doctor(box, quick):
 
 def doctor(quick=False, sandbox=None):
     try:
+        if sandbox is not None:
+            box = Sandbox(sandbox)
+            checked("runs", box.base)
+            try:
+                state = box.verify()
+                integrity = dict(sandbox="verified" if state else "empty",
+                                 sourceSha256=fingerprint(inventory()))
+                if state and not quick:
+                    release = state["release"]
+                    actual = fingerprint(inventory(checked("releases/" + release, box.host)))
+                    if actual != release:
+                        raise ValueError("沙箱发行指纹漂移")
+                    integrity["installedSha256"] = actual
+                return dict(status="PASS", mode="sandbox", budget=audit(),
+                            activeProbes={"enabled": False}, integrity=integrity)
+            except (ValueError, KeyError, OSError) as exc:
+                return dict(status="FAIL", integrity=dict(error=str(exc)))
         if INSTALLED:
             # 独立入口不依赖源码树、管理脚本、宿主配置或当前项目内的策略。
             actual = fingerprint(inventory())
@@ -376,64 +332,18 @@ def doctor(quick=False, sandbox=None):
                 integrity=dict(installedSha256=actual, installRoot=str(ROOT),
                                stateRoot=str(storage)),
             )
-        return report_host(quick, sandbox)
+        return report_host(quick)
     except (OSError, TypeError, ValueError, KeyError) as exc:
         return dict(status="UNKNOWN", error=type(exc).__name__, message=str(exc))
 
 
-def report_host(quick, sandbox):
-    if sandbox and quick:
-        # 沙箱验收只读模拟部署和安装清单，不探测宿主。
-        try:
-            return dict(
-                status="PASS",
-                mode="static",
-                budget=audit(),
-                integrity=dict(
-                    sourceSha256=fingerprint(inventory()),
-                    sandbox="verified" if Sandbox(sandbox).verify() else "empty",
-                ),
-            )
-        except (ValueError, KeyError, OSError) as exc:
-            return dict(status="FAIL", integrity=dict(error=str(exc)))
-    k = ctypes.windll.kernel32
-    env = clean()
-    nls = r"SYSTEM\CurrentControlSet\Control\Nls\CodePage"
-    host = {
-        "os": platform.version(),
-        "machine": platform.machine(),
-        "cpus": os.cpu_count(),
-        "python": platform.python_version(),
-        "ACP": reg(LM, nls, "ACP"),
-        "OEMCP": reg(LM, nls, "OEMCP"),
-        "win32ACP": k.GetACP(),
-        "console": [k.GetConsoleCP(), k.GetConsoleOutputCP()],
-        "longPaths": reg(
-            LM, r"SYSTEM\CurrentControlSet\Control\FileSystem", "LongPathsEnabled"
-        ),
-        "locale": reg(CU, r"Control Panel\International", "LocaleName"),
-    }
-    layers = {
-        "machine": safe_vars(lambda n: reg(LM, MACHINE, n)),
-        "user": safe_vars(lambda n: reg(CU, "Environment", n)),
-        "inherited": safe_vars(os.environ.get),
-        "cleanSpec": safe_vars(env.get),
-        "pathCounts": [
-            len(p.split(";")) if p else 0
-            for p in (
-                reg(LM, MACHINE, "Path"),
-                reg(CU, "Environment", "Path"),
-                os.environ.get("PATH", ""),
-                env["PATH"],
-            )
-        ],
-    }
+def report_host(quick):
+    # 仅统计本项目声明的工具路径。保留旧查询字段，零表示未扫描。
     report: dict[str, Any] = {
         "status": "PASS",
-        "mode": "static" if quick else "static+active",
-        "activeProbes": {"enabled": not quick, "timeoutSec": TIMEOUT},
-        "host": host,
-        "environment": layers,
+        "mode": "static",
+        "activeProbes": {"enabled": False},
+        "environment": {"checked": False, "pathCounts": [0, 0, 0, 0]},
         "warnings": [],
         "missingCore": [],
         "missingOptional": [],
@@ -460,9 +370,7 @@ def report_host(quick, sandbox):
             "integrity",
             lambda: {
                 "sourceSha256": fingerprint(inventory()),
-                "sandbox": ("verified" if Sandbox(sandbox).verify() else "empty")
-                if sandbox
-                else "not_selected",
+                "sandbox": "not_selected",
             },
         ),
     ):
@@ -482,32 +390,8 @@ def report_host(quick, sandbox):
             report["missingCore"].append(label)
         except OSError:
             report["unknown"].append(label)
-    if not quick:
-        report["resolution"] = {
-            "inherited": resolution(os.environ.get("PATH", "")),
-            "clean": resolution(env["PATH"]),
-        }
-        report["capabilities"] = capabilities(env)
-        report["encoding"] = enc = probes(env)
-        report["activeProbes"]["groups"] = ["capabilities", "encoding"]
-        for tool, record in report["capabilities"].items():
-            if record["status"] == "PASS":
-                continue
-            if tool in CORE:
-                if record["status"] == "UNKNOWN":
-                    report["unknown"].append(tool)
-                else:
-                    report["status"] = "FAIL"
-            report["warnings"].append("版本探针异常 " + tool)
-        for group, rows in enc.items():
-            probes_in_group = {group: rows} if "status" in rows else rows
-            for tool, record in probes_in_group.items():
-                if record["status"] != "PASS":
-                    report["warnings"].append(f"编码探针异常 {group}/{tool}")
     if report["missingOptional"]:
         report["warnings"].append("部分可选工具不可用")
-    if layers["inherited"] != layers["cleanSpec"]:
-        report["warnings"].append("继承环境与持久化设置有差异")
     if report["missingCore"]:
         report["status"] = "FAIL"
     elif report["status"] == "PASS":

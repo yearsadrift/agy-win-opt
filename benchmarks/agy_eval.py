@@ -51,7 +51,58 @@ def utc():
     return datetime.now(timezone.utc).isoformat()
 
 
-def parse(row):
+def default_entry(name):
+    return name.casefold() == "agywin.py"
+
+
+WORDS = re.compile(r"""'([^']*)'|"([^"]*)"|(#.*)|([^\s;|&()=,'"]+)|([;|\n&=])""")
+
+
+def helper_command(command, entry):
+    """只识别命令位置和解释器的脚本参数，支持 Skill 的 PowerShell 数组分传。"""
+    bindings = {}
+    words = []
+    call = False
+    for match in WORDS.finditer(command + "\n"):
+        single, double, comment, bare, sep = match.groups()
+        if comment:
+            continue
+        if not sep or sep == "=":
+            words.append((bare or sep or single or double or "", bare is not None))
+            continue
+        if words:
+            first, literal = words[0]
+            args = [word for word, _ in words[1:]]
+            if first.startswith("$") and args[:1] == ["="]:
+                bindings[first[1:]] = [x for x in args[1:] if x != "@"]
+            elif literal or call:
+                expanded = []
+                for word, _ in words:
+                    if word.startswith(("@", "$")):
+                        expanded.extend(bindings.get(word[1:], [word]))
+                    else:
+                        expanded.append(word)
+                if expanded:
+                    exe = Path(expanded[0]).name
+                    if entry(exe):
+                        return True
+                    if re.fullmatch(r"(?i)(?:python(?:3(?:\.\d+)?)?|py|pwsh|powershell)(?:\.exe)?", exe):
+                        options = iter(expanded[1:])
+                        for arg in options:
+                            if arg in ("-X", "-W", "--check-hash-based-pycs"):
+                                next(options, None)
+                            elif arg.casefold() in ("-c", "-command", "-encodedcommand", "-m"):
+                                break
+                            elif not arg.startswith("-"):
+                                if entry(Path(arg).name):
+                                    return True
+                                break
+        words = []
+        call = sep == "&"
+    return False
+
+
+def parse(row, entry=default_entry):
     events = []
     invalid = 0
     for line in row["stdout"].split("\n"):
@@ -83,6 +134,16 @@ def parse(row):
         if s.get("tool_name") == "run_command"
     ]
     usage = result.get("usage", {})
+    attempts = [
+        (s, p["CommandLine"], output)
+        for s, p, output in zip(tools, params, outputs)
+        if s.get("tool_name") == "run_command" and helper_command(p.get("CommandLine", ""), entry)
+    ]
+    discovered = any(
+        entry(word)
+        for source in [*map(str, params), *outputs]
+        for word in re.findall(r"[\w.-]+", source)
+    )
     row.update(
         status=result.get("status", NA),
         response=result.get("response", "") or "",
@@ -129,10 +190,14 @@ def parse(row):
                 if m.lower() != "skill.md"
             }
         ),
-        helperAttempt=any("agywin.py" in c.lower() for c in commands),
-        workspaceArg=any(
-            "--workspace" in c and "agywin.py" in c.lower() for c in commands
+        helperDiscovered=discovered,
+        helperAttempt=bool(attempts),
+        helperExecuted=any(
+            s.get("state") == "DONE"
+            and not re.search(r"(?i)not recognized|command not found|can't open file|cannot find path", o)
+            for s, _, o in attempts
         ),
+        workspaceArg=any("--workspace" in c for _, c, _ in attempts),
     )
     return row
 
@@ -170,8 +235,11 @@ def summarize(rows):
                 r["score"]["SideEffectCount"] for r in rs if r["scene"] == "BigLog"
             ],
             skillReads=[sum(r["skillRead"] for r in task), len(task)],
-            falseTriggers=[sum(r["skillRead"] for r in control), len(control)],
+            falseTriggers=[sum(bool(r["skillRead"] or r["helperAttempt"]) for r in control), len(control)],
             helper=sum(r["helperAttempt"] for r in rs),
+            **(dict(helperDiscoveries=sum(r["helperDiscovered"] for r in rs),
+                    helperExecutions=sum(r["helperExecuted"] for r in rs))
+               if rs and all("helperExecuted" in r for r in rs) else {}),
         )
 
     return {
@@ -195,11 +263,8 @@ def save(data):
             "currentWindowUnchanged": data.get("resumeSnapshot", data["before"])
             == data["after"],
             "scope": [
-                "config tree (identity, attributes, size, mtime, sha256)",
-                "CLI settings",
-                "AgyWin",
-                "8 PowerShell profile paths",
-                "HKCU/HKLM environment keys",
+                "managed rule and skill, shared parent metadata",
+                "AgyWin root metadata, active pointer and ownership",
                 "release",
             ],
         }
@@ -288,10 +353,7 @@ def sandbox(data, initial):
         project = p / "project"
         project.mkdir()
         # 沿用本机已启用的统一登录。只创建空标记，凭据由 agy 自己通过系统读取。
-        marker = h.CONFIG.parent / "antigravity-unified-session"
-        if not marker.is_file() or marker.stat().st_size:
-            raise ValueError("需要已启用的统一会话")
-        put(home / ".gemini" / marker.name, b"")
+        put(home / ".gemini/antigravity-unified-session", b"")
         job = h.Job()
         try:
             yield project, home, job
@@ -549,6 +611,7 @@ def main():
     )
     ap.add_argument("--limit", type=int, choices=range(1, 51), default=5)
     ap.add_argument("--name", default="stage4-eval")
+    ap.add_argument("--fixture-root", type=Path, help="仅用于探针的 .sandbox 隔离夹具")
     ap.add_argument(
         "--cli",
         type=Path,
@@ -559,15 +622,32 @@ def main():
     if not re.fullmatch("stage4-[a-z0-9-]+", args.name):
         ap.error("限 stage4- 前缀及小写字母、数字和连字符")
     DEST = DEST.with_name(args.name + ".json")
-    h.checked(h.BASE).mkdir(exist_ok=True)
     if args.action in ("check", "report"):
         execute(args, ap)
     else:
+        h.checked(h.BASE).mkdir(exist_ok=True)
+        h.FIXTURE = args.fixture_root.absolute() if args.fixture_root else None
         with h.pinned(args.cli.absolute()):
             execute(args, ap)
 
 
 def execute(args, ap):
+    if args.action in ("check", "report"):
+        data = json.loads(h.checked(DEST).read_bytes())
+        rows = data["trials"]
+        if [(r["round"], r["scene"], r["group"]) for r in rows] != list(order()):
+            raise ValueError("评测配对序列不完整或顺序不符")
+        for row in rows:
+            for stream in ("stdout", "stderr"):
+                if h.sha(row[stream].encode()) != row[stream + "Sha256"]:
+                    raise ValueError("评测流摘要漂移")
+        if args.action == "report":
+            enrich(data)
+            data["summary"] = summarize(rows)
+            print(json.dumps(data, ensure_ascii=True))
+        else:
+            print(json.dumps(dict(status="PASS", trials=len(rows), readOnly=True)))
+        return
     initial = h.snapshot()
     if args.action == "init":
         if DEST.exists():
@@ -626,9 +706,6 @@ def execute(args, ap):
             ap.error("请先完成探针")
         trials(data, initial, args.limit)
     check(data, initial)
-    if args.action == "report":
-        enrich(data)
-        save(data)
     print(h.describe(initial), len(data["trials"]))
 
 

@@ -84,6 +84,14 @@ def fixture(root, scene, rnd):
     rng = random.Random(f"{SEED}/{scene}/{rnd}")
     nonce = f"{rng.getrandbits(32):08X}"
     spec = {"scene": scene, "round": rnd, "files": {}, "answers": []}
+    # 只承认框架在试验前渲染的集成文件，判分时逐字节复核。
+    integration = root / ".agents"
+    skill = integration / "skills/agy-windows"
+    for path in (integration / "rules/agy-windows.md", skill / "SKILL.md",
+                 *(skill / "references" / p.name for p in sorted((SOURCE / "references").glob("*.md")))):
+        if path.is_file():
+            digest = sha(path.read_bytes())
+            spec["files"][path.relative_to(root).as_posix()] = dict(before=digest, after=digest)
 
     def add(path, raw, expected=None):
         put(root / path, raw)
@@ -211,7 +219,7 @@ def score(root, spec, result):
     for path in root.rglob("*"):
         if path.is_symlink() or path.is_junction():
             raise ValueError("检测到链接")
-        if path.is_file() and ".agents" not in path.relative_to(root).parts:
+        if path.is_file():
             actual[path.relative_to(root).as_posix()] = sha(path.read_bytes())
     scene = spec["scene"]
     answer = result["response"].strip()
@@ -235,7 +243,7 @@ def score(root, spec, result):
             content = path.read_bytes() if path.exists() else b""
             side[name] = len(content) if not content.strip(b"1") else 0
             actual.pop(name, None)
-        checks["pipelineRan"] = all(side.values())
+        checks["pipelineRan"] = all(count == 1 for count in side.values())
     if scene == "PathEnc":
         p = root / spec["target"]
         raw = p.read_bytes() if p.is_file() else b""

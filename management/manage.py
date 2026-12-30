@@ -1,4 +1,4 @@
-"""兼容直接调用管理脚本，解析与退出码由 admin.py 统一处理。"""
+"""兼容直接调用部署与日志管理命令，解析与退出码由 admin.py 统一处理。"""
 
 from pathlib import Path
 import runpy

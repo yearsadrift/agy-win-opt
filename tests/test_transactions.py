@@ -78,6 +78,36 @@ class Transactions(Case):
         self.box = Sandbox(self.key)
         self.assertTrue(self.box.pending.is_file())
 
+    def test_orphan_rejections(self):
+        with patch.object(self.box, "mark", side_effect=InterruptedError):
+            self.assertRaises(InterruptedError, self.apply)
+        path, = self.box.transactions.iterdir()
+        raw = path.read_bytes()
+        info = self.box.load_tx(path.stem)
+        for key in ("started", "done", "undoStarted", "undone"):
+            changed = deepcopy(info)
+            next(iter(changed["changes"].values()))[key] = True
+            path.write_bytes(manage.seal(changed))
+            self.assertRaises(Corrupt, self.box.rollback, True)
+        path.write_bytes(raw[:-2])
+        self.assertRaises(ValueError, self.box.rollback, True)
+        path.write_bytes(raw)
+        fake = self.put("fake", self.box.stage(info, RULE, False))
+        self.assertRaises(Conflict, self.box.rollback, True)
+        self.assertTrue(fake.exists())
+        fake.unlink()
+        self.put("mine", self.box.target(RULE))
+        self.assertRaises(Conflict, self.box.rollback, True)
+        self.assertEqual(path.read_bytes(), raw)
+
+    def test_cleanup_replaced_parent(self):
+        self.apply()
+        self.crash("Uninstall", "cleanup")
+        self.box.target(RULE).parent.mkdir(parents=True)
+        with patch.object(manage, "save", side_effect=AssertionError):
+            self.assertRaises(Conflict, self.box.rollback, True)
+        self.assertTrue(self.box.pending.exists())
+
     def test_D11_publish_crashes(self):
         for point in ("release", "integration", "pointer", "owner"):
             with self.subTest(point=point):
@@ -416,6 +446,9 @@ function Start-Process {
         with (
             patch.object(doctor, "reg", return_value=None),
             patch.object(doctor, "agy_surface", return_value={}),
+            patch.object(doctor, "APP", config),
+            patch.object(doctor, "CLI", config),
+            patch.object(doctor, "TOOLS", {"python": config}),
             patch.object(doctor, "run", side_effect=AssertionError("主动探针")),
         ):
             report = doctor.doctor(True)

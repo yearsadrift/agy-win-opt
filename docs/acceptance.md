@@ -4,6 +4,8 @@
 
 [验收记录](../benchmarks/reports/acceptance.json) 保存每个用例名称、失败、跳过和版本摘要。阶段内的辅助程序、规则和配置使用同一版本指纹，文档和基准脚本不参与发行版哈希。
 
+v0.1.1 沿用原 156 项用例名称，新增未编号回归。静态矩阵仍按原 136 个编号核对。新增覆盖控制区正逆向暂存与孤立归档硬退出、历史目录替换、8 项目 512 条满载、流替换与读租约、日志管理计划失效、取消和 Job 进程树、背压、脱敏切点、Doctor 访问哨兵及评测反例。
+
 | 组别 | 覆盖 |
 |---|---|
 | E01–E17 | BOM 与编码、二进制、换行边界、双流、隔离 Python、无窗口和脱离控制台 |
@@ -20,7 +22,7 @@
 | 宿主适配器 5 项 | 分离双根全生命周期、已安装入口和真实 Skill 示例、拒绝越界与重解析点、共享目录不枚举、六个脚本的目标参数 |
 | 附加 | SHA-256 漂移、配额和过期、真实 os._exit 中断、脚本入口、损坏归档、NTSTATUS、只读与锁定、首因回归、规则预算 |
 
-D10 使用工作区内的模拟配置、注册表和 PATH 哨兵，禁止管理操作调用真实注册表或写环境。沙箱 Doctor 快检仅核验预算和部署完整性。所有标准库测试通过 `tests/suite.py --report` 执行。验证程序使用项目下独立临时子目录，部署演练只允许模拟目标。X17 以容量裁剪和模拟 ENOSPC 覆盖写失败，不占满真实磁盘。X07 的 100 MiB、1 GiB 负载另由完整微基准验证。
+D10 使用工作区内的模拟配置、注册表和 PATH 哨兵，禁止管理操作调用真实注册表或写环境。沙箱 Doctor 两种模式只检查受管源码与模拟部署，完整模式另核对发行指纹。源码态无目标 Doctor 只读取受管源码和声明工具的静态状态。所有标准库测试通过 `tests/suite.py --report` 执行。验证程序使用项目下独立临时子目录，部署演练只允许模拟目标。X17 以容量裁剪和模拟 ENOSPC 覆盖写失败，不占满真实磁盘。X07 的 100 MiB、1 GiB 负载另由完整微基准验证。
 
 静态检查使用 `tests/static.py`，在内存编译 Python，解析 PowerShell AST 与 JSON，检查 UTF-8 无 BOM、LF、文件末尾、测试编号、规则 frontmatter、参考链接及预算。frontmatter 校验只覆盖项目使用的简单标量语法。估算 Token 为 ceil(ASCII 字符数 / 3 + 1.2 × 非 ASCII 字符数)，包含文件头和换行。常驻估算计入规则、Skill 名称、描述和示例路径，未测量真实模型的模板与缓存。
 
@@ -40,16 +42,30 @@ D10 使用工作区内的模拟配置、注册表和 PATH 哨兵，禁止管理�
 
 ## 基准
 
-批次 1 使用相同的 32 MiB log 和 varied，前后各一轮，保留 6 条已知根因。见[加固前](../benchmarks/reports/runtime-before.json)及[加固后](../benchmarks/reports/runtime-after.json)。加固前仅在内存将 varied 的固定大小改成与 log 相同。复测使用 `benchmarks/bench.py --samples 1 --mib 32 --runtime-report`。
+批次 1 使用相同的 32 MiB log 和 varied，前后各一轮，保留 6 条已知根因。见[加固前](../benchmarks/reports/runtime-before.json)及[加固后](../benchmarks/reports/runtime-after.json)。加固前仅在内存将 varied 的固定大小改成与 log 相同。复测加 `--no-write` 保留历史报告。
+
+v0.1.1 短基准使用下方最终验收命令，发行指纹为 `2b4a607fb264b72687a0063b6f55c8911241ba27e03fa67bf8b2fed7b03a8c51`。以下数值按禁存证、默认存证排列。三次暖启动中位数为 raw 235.303 / 305.006 ms、diagnostic 222.482 / 314.774 ms。
+
+| 32 MiB 负载 | 吞吐 MiB/s | 核验 |
+|---|---:|---|
+| log | 101.91 / 60.74 | 6/6 根因 |
+| varied | 88.04 / 60.35 | 6/6 根因 |
+| long_line | 42.32 / 31.73 | 行末根因命中 |
+| many_errors | 12.72 / 11.85 | 131,072 行命中，4 个不同错误 |
+
+另以 v0.1.0 和 v0.1.1 的同层临时副本、相同夹具交替测量 6 轮，每轮使用独立运行区。32 MiB log 端到端耗时中位数从 381.51 / 574.39 ms 降至 329.50 / 520.47 ms，varied 从 630.58 / 832.12 ms 降至 395.48 / 543.64 ms。历史报告与本轮的目录深度、运行区已有记录数和系统负载可能不同。
 
 [初版微基准](../benchmarks/reports/micro.json) 与 [配额优化前记录](../benchmarks/reports/before-quota.json) 可直接对照。固定种子为 20261229。每个启动入口交错采样，首次单独记录，暖样本使用中位数和最近秩 P95。首次执行不代表操作系统清空磁盘缓存后的冷启动。
 
-- Python 为无操作解释器。agywin_help 为命令解析路径。run_no_store 与 run_default 包括启动一个无操作 Python 子进程，后者计入捕获、索引、清理。
+- Python 为无操作解释器。agywin_help 为命令解析路径。raw_no_store、raw_default、diagnostic_no_store、diagnostic_default 都启动无操作 Python 子进程。default 计入默认存证成本。报告保留 run_no_store 和 run_default 作为两个 raw 指标的别名。
 - log 负载含重复的中文编译进度，varied 负载逐行更换任务标识。各插入六个已知 root 标识，分别覆盖 Python、Rust、TypeScript、Go、.NET 和 Java。刻意退出 1，用来验证失败透传。
+- long_line 在单个超长行末尾插入根因。many_errors 以 256 字节一行循环输出四种错误，核对 matchedLines 与 uniqueMatches。两项均取指定最大规模且上限 32 MiB。--no-write 输出当前 sourceSha256 和测量值，不写报告。
 - 吞吐按原始 MiB 除以端到端秒数，含生成器和进程启动。每个大小与存储组合运行一次。峰值来自 GetProcessMemoryInfo 的 PeakWorkingSetSize，只统计 agywin 进程。压缩率为 1 减去完整预览 JSON 字节与输入字节之比。输入为合成夹具，结果不代表真实项目或模型计费。
 - 运行历史清理在启动时复核。旧版在每个 MiB 写入前扫描所有记录，当前版通过锁内计数和临界容量复核减少目录访问。新版本还增加了流哈希，跨版本对比包含这些差异。
 
 ## 阶段 4 与文案收敛
+
+v0.1.1 的离线校验要求完整配对顺序，GbkPipe 两端各执行一次，集成文件按试验前摘要复核。入口的发现、命令尝试和完成执行分开统计，控制题误读 Skill 或误调用辅助程序均计入误触发，每题最多记一次。`agy_eval.py check` 和 `report` 从保存的报告核查或生成标准输出，不创建沙箱、不采集宿主快照。需要额外配置的在线探针只接受显式隔离夹具。
 
 [50 次真实调用与 A01–A12](stage4-eval.md)及[原始证据](../benchmarks/reports/stage4-eval.json)保留原文案和版本分段。B0/B1/B2/B3/B5 合计 48/50，专项 40/40。普通检索 8/10，两个超时都省略了 `rg` 的搜索路径。管道保持打开时加 `.` 可消除该等待。B2/B3/B5 专项自然读取 0/24，控制误触发 0/6。显式 A04 成功。阶段 4.5 将显式路径与单次长日志执行前查诊断写入规则和 Skill，保留 `/agy-windows` 入口。本轮仅离线回放，未测量新文案的采用率或成功率。
 
@@ -66,7 +82,7 @@ D10 使用工作区内的模拟配置、注册表和 PATH 哨兵，禁止管理�
 - 临时发行入口在两个中文带空格目录执行 inspect、read、run、show、doctor。另在示例项目实际执行渲染后的 Skill 代码块，构建仅执行一次。核对 ID、原始输出、项目间拒读、跨版本补读、状态区位置、日志 Junction 拒绝、发行文件摘要与身份及 Verify。六份非受管哨兵核对字节、身份、安全描述符和修改时间。共享父目录禁止枚举，清理仅尝试删除本次创建且身份匹配的空目录。
 - `-HostTarget` 只读门禁限定为目标根、共享父目录的元数据和受管位置，未枚举共享配置树。命令行脚本写参数用只回显 argv 的隔离副本测试，真实事务写操作全部在临时目录中完成。未对真实宿主安装、回滚或卸载。跨卷、断电、实际 App 热加载以及在线 MCP 仍需单独验证。
 - [宿主只读快照](../benchmarks/reports/stage5-readonly.json)记录了 2026-12-29 14:14:26–14:14:28 UTC 的独立复验。Plan 为 EMPTY，Doctor 为 PASS，Verify 为 Empty。配置根、rules 和 skills 的卷、身份、属性、大小和修改时间均一致，受管规则、专属 Skill 和 AgyWin 目录均不存在。开发期首次观察到的 config 父目录修改时间为 13:59:34 UTC，复验时为 14:10:44 UTC。无法识别写入者，不将复验结果扩大到整个开发窗口或其他文件。
-- 本轮 156/156 通过，耗时 248.89 秒，失败、错误和跳过均为 0。原有 151 个用例名称逐一保留，另增宿主适配器 5 项。Ruff 通过，mypy 核对 13 个模块，阶段 4 离线回放 8/8。发行指纹 `041b758f55f57aa4dd78ef86df076edd3d12d18763ef1f1f467e65c1a5a1aadb`。见[最新验收记录](../benchmarks/reports/acceptance.json)。交接文件由静态检查限制为 12,000 字节和 180 行，沿用 UTF-8 无 BOM、LF、末尾换行。
+- v0.1.0 阶段 5 记录为 156/156 通过，耗时 248.89 秒，失败、错误和跳过均为 0。原有 151 个用例名称逐一保留，另增宿主适配器 5 项。Ruff 通过，mypy 核对 13 个模块，阶段 4 离线回放 8/8。发行指纹 `041b758f55f57aa4dd78ef86df076edd3d12d18763ef1f1f467e65c1a5a1aadb`。交接文件由静态检查限制为 12,000 字节和 180 行，沿用 UTF-8 无 BOM、LF、末尾换行。
 
 ## 最终验收命令
 
@@ -78,14 +94,12 @@ D10 使用工作区内的模拟配置、注册表和 PATH 哨兵，禁止管理�
 & 'E:\ANACONDA\python.exe' -B -I -S -X utf8 -c "import sys,runpy;sys.path.append(r'E:\ANACONDA\Lib\site-packages');runpy.run_module('mypy',run_name='__main__')" --no-incremental --cache-dir=nul --config-file= --python-version 3.14 --no-site-packages --check-untyped-defs --show-error-codes src/agywin
 & 'E:\c6_python\python.exe' -I -B -S -X utf8 tests/suite.py --report
 & 'E:\c6_python\python.exe' -I -B -S -X utf8 benchmarks/stage4_verify.py
-.\management\Plan.ps1 -HostTarget
-.\management\Doctor.ps1 -HostTarget -Quick
-.\management\Verify.ps1 -HostTarget
+& 'E:\c6_python\python.exe' -I -B -S -X utf8 benchmarks/bench.py --samples 3 --mib 1 32 --no-write
 ```
 
 以下为按需运行的基准命令，未计入本轮门禁。
 
 ```powershell
 & 'E:\c6_python\python.exe' -I -B -S -X utf8 benchmarks/baseline.py --probe-help
-& 'E:\c6_python\python.exe' -I -B -S -X utf8 benchmarks/bench.py --samples 30 --mib 1 100 1024
+& 'E:\c6_python\python.exe' -I -B -S -X utf8 benchmarks/bench.py --samples 30 --mib 1 100 1024 --no-write
 ```

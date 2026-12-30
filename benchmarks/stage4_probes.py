@@ -140,13 +140,14 @@ sys.exit(r.returncode)
 def hook(box, key, run, flags):
     project, home, job = box
     plugin = "plugins/antigravity-codex-monitor"
-    src = h.CONFIG / plugin
+    src = h.fixture_path("config/" + plugin)
     dst = home / ".gemini/config" / plugin
     integrate(project, "B5", project.parent.name)
     for pattern in ("plugin.json", "*.py", "_yaml/*.py", "scripts/*.py"):
-        for file in src.glob(pattern):
-            put(dst / file.relative_to(src), file.read_bytes())
-    original = (src / "hooks.json").read_bytes()
+        directory, _, name = pattern.rpartition("/")
+        for file in h.checked(directory or ".", src).glob(name):
+            put(dst / file.relative_to(src), h.checked(file, src).read_bytes())
+    original = h.checked("hooks.json", src).read_bytes()
     cfg = json.loads(original)
     put(dst / "meter.py", METER)
     # 仅允许原有 matcher。钩子进程读取临时副本和空用户目录，始终不连接原插件后端。
@@ -181,11 +182,8 @@ def hook(box, key, run, flags):
         meter=[json.loads(s) for s in meter.read_text("utf8").splitlines()]
         if meter.exists()
         else [],
-        pluginVersion=json.loads((src / "plugin.json").read_bytes())["version"],
-        mcpEntries=len(
-            json.loads((h.CONFIG / "mcp_config.json").read_bytes())["mcpServers"]
-        ),
-        pluginDirs=sum(p.is_dir() for p in (h.CONFIG / "plugins").iterdir()),
+        pluginVersion=json.loads(h.checked("plugin.json", src).read_bytes())["version"],
+        source="isolated_fixture",
     )
     return row
 
@@ -203,8 +201,8 @@ def tui(box, key, run, flags):
         args = args[:4]
     existing = key in ("A02-existing", "A09-default") or service
     if existing:
-        # 同一已登录用户。仅复用现有的向导完成布尔值，不复制安装 ID、工作区列表或授权。
-        path = h.SETTINGS.parent / "cache/onboarding.json"
+        # 只使用显式隔离夹具的向导布尔值。
+        path = h.fixture_path("antigravity-cli/cache/onboarding.json")
         state = json.loads(path.read_bytes())
         if state.get("onboardingComplete") is not True:
             raise ValueError("当前账户未完成首次启动")

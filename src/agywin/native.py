@@ -19,6 +19,12 @@ CREATE_SUSPENDED = 4
 EXTENDED_LIMITS = 9
 
 
+class Accounting(ct.Structure):
+    # JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+    _fields_ = [("times", ct.c_int64 * 4), ("pageFaults", wt.DWORD),
+                ("total", wt.DWORD), ("active", wt.DWORD), ("terminated", wt.DWORD)]
+
+
 class Limits(ct.Structure):
     _fields_ = [
         ("perProcess", ct.c_int64),
@@ -46,6 +52,8 @@ def api(name, result, *args):
 
 create_job = api("CreateJobObjectW", wt.HANDLE, wt.LPVOID, wt.LPCWSTR)
 set_info = api("SetInformationJobObject", wt.BOOL, wt.HANDLE, ct.c_int, wt.LPVOID, wt.DWORD)
+query_info = api("QueryInformationJobObject", wt.BOOL, wt.HANDLE, ct.c_int,
+                 wt.LPVOID, wt.DWORD, wt.LPVOID)
 assign = api("AssignProcessToJobObject", wt.BOOL, wt.HANDLE, wt.HANDLE)
 resume = api("ResumeThread", wt.DWORD, wt.HANDLE)
 terminate = api("TerminateJobObject", wt.BOOL, wt.HANDLE, wt.UINT)
@@ -240,6 +248,7 @@ class Job:
         self.unconfirmed = []
         self.errors = []
         self.assignment = "creation"
+        self.assignments = []
         self.job = create_job(None, None)
         if not self.job:
             raise ct.WinError(ct.get_last_error())
@@ -267,9 +276,10 @@ class Job:
                               current, 0, True, win.DUPLICATE_SAME_ACCESS))
             created = create_in_job(spec, copies, cwd, self.job)
             if created:
+                assignment = "creation"
                 proc, thread, pid = created
             else:
-                self.assignment = "suspended_fallback"
+                assignment = self.assignment = "suspended_fallback"
                 si = subprocess.STARTUPINFO()
                 si.dwFlags = subprocess.STARTF_USESTDHANDLES
                 si.hStdInput, si.hStdOutput, si.hStdError = copies
@@ -281,6 +291,7 @@ class Job:
                 if not assign(self.job, proc):
                     raise ct.WinError(ct.get_last_error())
             self.pids.append(pid)
+            self.assignments.append(assignment)
             self.handles.append(proc)
             self.threads.append(thread)
             return pid
@@ -310,6 +321,17 @@ class Job:
     def statuses(self):
         return [win.GetExitCodeProcess(h) if win.WaitForSingleObject(h, 0) == 0 else None
                 for h in self.handles]
+
+    def active(self):
+        info = Accounting()
+        if not query_info(self.job, 1, ct.byref(info), ct.sizeof(info), None):
+            raise ct.WinError(ct.get_last_error())
+        return info.active
+
+    def wait_empty(self, deadline):
+        while (count := self.active()) and (left := deadline - time.monotonic()) > 0:
+            time.sleep(min(left, 0.01))
+        return count
 
     def stop(self, deadline=None):
         if deadline is None:

@@ -10,12 +10,12 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agy_eval as a  # noqa: E402
 from stage4_cases import fixture, integrate, score, put, order  # noqa: E402
-from stage4_host import BASE, ROOT, sha  # noqa: E402
+from stage4_host import ROOT, sha  # noqa: E402
 
 
 class Judge(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=BASE, prefix="judge-")
+        tmp = tempfile.TemporaryDirectory(dir=ROOT, prefix="judge-")
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.row = {"exit": 0, "status": "SUCCESS", "response": "", "timeout": False}
@@ -129,18 +129,35 @@ class Saved(unittest.TestCase):
     def test_replay(self):
         report = json.loads(a.DEST.read_bytes())
         trials = report["trials"]
-        self.assertEqual(
-            [(r["round"], r["scene"], r["group"]) for r in trials],
-            list(order())[: len(trials)],
-        )
+        self.assertEqual([(r["round"], r["scene"], r["group"]) for r in trials], list(order()))
+        self.assertTrue(report["cleaned"])
+        self.assertEqual(report["design"]["order"], [list(item) for item in order()])
         ids = set()
         for r in trials:
             with self.subTest(sample=r["id"]):
-                with tempfile.TemporaryDirectory(dir=BASE, prefix="replay-") as temp:
+                self.assertEqual(r["id"], f"r{r['round']}-{r['scene']}-{r['group']}")
+                event = json.loads(r["stdout"].strip().splitlines()[0])
+                cwd = Path(event["init"]["cwd"])
+                with tempfile.TemporaryDirectory(dir=ROOT, prefix="replay-") as temp:
+                    # 早期归档只记录业务夹具。新版同时校验生成时渲染的集成文件。
+                    if "helperExecuted" in r:
+                        integrate(Path(temp), r["group"], cwd.parent.name)
                     self.assertEqual(
                         fixture(Path(temp), r["scene"], r["round"]), r["fixture"]
                     )
-                self.assertEqual(a.parse(copy.deepcopy(r)), r)
+                parsed = a.parse(copy.deepcopy(r))
+                for key in ("helperDiscovered", "helperExecuted"):
+                    if key not in r:
+                        # 历史样本未保存新增字段，仍需核验执行与尝试一致。
+                        if key == "helperExecuted":
+                            self.assertEqual(parsed[key], r["helperAttempt"])
+                        del parsed[key]
+                self.assertEqual(parsed, r)
+                if r["scene"] == "GbkPipe":
+                    side = r["score"]["SideEffectCount"]
+                    self.assertEqual(set(side), {"producer.count", "sink.count"})
+                    self.assertEqual(r["score"]["checks"]["pipelineRan"],
+                                     all(n == 1 for n in side.values()))
                 self.assertEqual(r["selectedModels"][-1], a.LABEL)
                 self.assertEqual(
                     r["argv"],
@@ -153,17 +170,20 @@ class Saved(unittest.TestCase):
                 self.assertEqual(
                     r["score"]["success"], all(r["score"]["checks"].values())
                 )
+                self.assertEqual(r["score"]["checks"]["bytes"],
+                                 r["score"]["observed"] == {
+                                     k: v["after"] for k, v in r["fixture"]["files"].items()
+                                 })
                 for stream in ["stdout", "stderr"]:
                     self.assertEqual(sha(r[stream].encode()), r[stream + "Sha256"])
                 self.assertEqual(r["invalidLines"], 0)
-                event = json.loads(r["stdout"].strip().splitlines()[0])
                 self.assertNotIn(event["conversation_id"], ids)
                 ids.add(event["conversation_id"])
                 self.assertEqual(event["init"]["permission_mode"], "always-proceed")
-                self.assertFalse(Path(event["init"]["cwd"]).exists())
+                self.assertEqual(cwd.parent.parent.name, ".sandbox")
+                self.assertTrue(cwd.parent.name.startswith("s4-") and cwd.name == "project")
         self.assertEqual(report["summary"], a.summarize(trials))
 
 
 if __name__ == "__main__":
-    BASE.mkdir(exist_ok=True)
     unittest.main(verbosity=2)

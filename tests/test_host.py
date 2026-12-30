@@ -25,12 +25,34 @@ m.host_roots = lambda: (home, cfg)
 box = m.Host()
 assert (box.host, box.integration) == (home, cfg)
 source = root / 'upgrade'
-uninstall = sys.argv[3] == 'Uninstall'
+op = sys.argv[3]
+uninstall = op in ('Uninstall', 'Rule')
+if op == 'Archive':
+    box.mark = lambda info: os._exit(78)
+if op == 'Marker':
+    rename = os.rename
+    def hold(src, dst):
+        if dst == box.pending:
+            os._exit(78)
+        rename(src, dst)
+    os.rename = hold
+if op in ('Forward', 'Inverse'):
+    replace = os.replace
+    def hold(src, dst):
+        if dst == box.active:
+            os._exit(78)
+        replace(src, dst)
+    os.replace = hold
+    if op == 'Inverse':
+        box.rollback()
+        raise AssertionError
 plan = box.prepare(uninstall, source)[0]
 write = m.atomic
 def stop(path, *args, **kwargs):
     write(path, *args, **kwargs)
-    if path == (box.target(m.SKILL + '/SKILL.md') if uninstall else box.active):
+    if op == 'Rule' and path == box.target('gemini/config/rules/agy-windows.md'):
+        os._exit(78)
+    if op in ('Uninstall','Apply') and path == (box.target(m.SKILL + '/SKILL.md') if uninstall else box.active):
         os._exit(78)
 m.atomic = stop
 box.commit(plan['planId'], uninstall, source)
@@ -70,7 +92,64 @@ class HostDeployment(Case):
         child = sp.run([*PY, "-c", CRASH, ROOT / "src", self.key, op],
                        cwd=self.base, capture_output=True, timeout=90)
         self.assertEqual(child.returncode, 78, child.stderr)
-        self.assertTrue(self.box.pending.is_file())
+        self.assertEqual(self.box.pending.is_file(), op not in ("Archive", "Marker"))
+
+    def test_owner_forward_inverse_crash(self):
+        initial = self.apply()["release"]
+        source = self.upgrade()
+        self.crash("Forward")
+        tx = self.box.load_tx(self.box.pending_id())
+        stage = self.box.stage(tx, manage.OWNER, False)
+        self.assertEqual(read_file(stage)[0], tx["owner"]["published"])
+        fake = self.put("extra", self.box.stage(tx, manage.OWNER, True))
+        self.assertEqual(self.admin("Recover")["status"], "CORRUPT")
+        fake.unlink()
+        original = stage.rename(self.base / "genuine")
+        stage.write_bytes(original.read_bytes())
+        self.assertEqual(self.admin("Recover")["status"], "CONFLICT")
+        stage.unlink()
+        original.rename(stage)
+        self.assertEqual(self.admin("Recover")["status"], "Recovered")
+        self.assertEqual(self.box.verify()["release"], initial)
+        self.assertEqual(self.admin("Recover")["status"], "NoChange")
+        self.box.commit(self.box.prepare(source=source)[0]["planId"], source=source)
+        self.crash("Inverse")
+        tx = self.box.load_tx(self.box.pending_id())
+        self.assertEqual(read_file(self.box.stage(tx, manage.OWNER, True))[0], tx["owner"]["restored"])
+        self.assertEqual(self.admin("Recover")["status"], "Recovered")
+        self.assertEqual(self.box.verify()["release"], initial)
+        self.assertEqual(self.admin("Recover")["status"], "NoChange")
+
+    def test_archive_and_marker_crash(self):
+        self.upgrade()
+        for op, state in (("Archive", "EMPTY"), ("Marker", "EMPTY"), ("Archive", "ACTIVE")):
+            if state == "ACTIVE":
+                self.apply()
+            self.crash(op)
+            self.assertEqual(self.admin("Verify")["state"], "CORRUPT")
+            result = self.admin("Recover")
+            self.assertEqual((result["status"], result["state"]), ("Recovered", state))
+            self.assertTrue(self.box.load_tx(result["transaction"])["closed"])
+            self.assertEqual(self.admin("Recover")["status"], "NoChange")
+            self.assertIn("planId", self.admin("Plan"))
+
+    def test_predecessor_directory_preflight(self):
+        self.apply()
+        self.crash("Rule")
+        rules = self.box.target(RULE).parent
+        saved = rules.rename(self.base / "saved")
+        rules.mkdir()
+        def snapshot():
+            return {p: (p.stat().st_ino, p.stat().st_mtime_ns) for p in self.base.rglob("*")}
+        before = snapshot()
+        with (patch.object(manage, "save", side_effect=AssertionError),
+              patch.object(manage, "atomic", side_effect=AssertionError),
+              patch.object(Path, "unlink", side_effect=AssertionError)):
+            self.assertEqual(self.admin("Recover")["status"], "CONFLICT")
+        self.assertEqual(snapshot(), before)
+        rules.rmdir()
+        saved.rename(rules)
+        self.assertEqual(self.admin("Recover")["status"], "Recovered")
 
     def installed(self, release):
         folder = self.home / "releases" / release
@@ -223,6 +302,8 @@ class HostDeployment(Case):
         self.assertFalse(self.home.exists())
 
     def test_no_shared_enumeration(self):
+        import stage4_host
+
         self.cfg.mkdir(parents=True)
         parents = {self.cfg, self.cfg / "rules", self.cfg / "skills", self.cfg.parent}
         original = Path.iterdir
@@ -232,10 +313,13 @@ class HostDeployment(Case):
             return original(path)
 
         with (patch.object(Path, "iterdir", guarded),
+              patch.object(stage4_host, "host_roots", return_value=(self.home, self.cfg)),
               patch("agywin.doctor.clean", side_effect=AssertionError),
               patch("agywin.doctor.agy_surface", side_effect=AssertionError),
               patch("winreg.OpenKey", side_effect=AssertionError)):
             self.apply()
+            self.assertIn("config/rules/agy-windows.md", stage4_host.snapshot())
+            self.assertTrue(self.admin("RunsPlan", "--expired")["readOnly"])
             for opts in ([], ["--quick"]):
                 self.assertEqual(self.admin("Doctor", *opts)["status"], "PASS")
             self.put("new", self.cfg / "rules/new.md")

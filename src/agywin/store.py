@@ -1,6 +1,6 @@
 """按项目挑选记录，存储区共享总锁。先取得总锁，再尝试运行租约，禁止反向等待。"""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 import hashlib
 import json
 import math
@@ -12,9 +12,10 @@ import time
 import uuid
 
 from .common import (
-    AREA_ROOT, DEFAULTS, STATE_ROOT, WORK_ROOT, area, atomic, checked, contents, data, lock, locked_file, open_file, project_id,
-    sha, verify_file,
+    AREA_ROOT, DEFAULTS, STATE_ROOT, WORK_ROOT, area, atomic, checked, data, lock, locked_file, open_file, ordinary, project_id,
+    sha, stat_or_none, verify_file,
 )
+from .managed_io import delete_on_close, directory_id, identity, streams as check_streams
 
 ID = re.compile("[0-9a-f]{32}")
 HASH = re.compile("[0-9a-f]{64}")
@@ -28,6 +29,30 @@ def require(condition):
         raise ValueError("运行记录结构或清单无效")
 
 
+class StorageFull(ValueError):
+    def __init__(self, message, issues):
+        super().__init__(message)
+        self.issues = issues
+
+
+def limits(cap, hours):
+    if cap is not None and not 0 < cap <= DEFAULTS["maxBytes"]:
+        raise ValueError("--max-bytes 必须为正数且不超过区域容量上限")
+    if hours is not None and not 0 <= hours <= DEFAULTS["retentionHours"]:
+        raise ValueError("--hours 超出区域留存上限")
+
+
+def file_id(f):
+    return identity(msvcrt.get_osfhandle(f.fileno()))
+
+
+def verify_stream_id(f, entry):
+    current = file_id(f)
+    if "volumeSerial" in entry or "fileId" in entry:
+        require(all(entry.get(k) == v for k, v in current.items()))
+    return current
+
+
 def runs_root(base):
     # 仅允许默认状态区或单层命名沙箱。后续 I/O 的边界收紧到 runs。
     if base != STATE_ROOT and (base.parent != AREA_ROOT or area(base.name) != base):
@@ -37,10 +62,11 @@ def runs_root(base):
 
 def read_meta(folder):
     require(ID.fullmatch(folder.name))
-    path = checked("meta.json", folder)
-    if path.stat().st_size > BLOCK:
+    with open_file("meta.json", base=folder) as f:
+        blob = f.read(BLOCK + 1)
+    if len(blob) > BLOCK:
         raise ValueError("元数据过大")
-    m = json.loads(contents(path, folder))
+    m = json.loads(blob)
     require(isinstance(m, dict) and type(m["schema"]) is int and m["schema"] == 2 and m["id"] == folder.name
             and m["owner"] == "agywin" and HASH.fullmatch(m["project"]))
     require(type(m["started"]) in (float, int) and math.isfinite(m["started"]) and m["started"] >= 0)
@@ -54,7 +80,14 @@ def read_meta(folder):
         keys.add(name[:-4])
     if m["status"] == "running":
         return m
-    require(m["status"] in ("completed", "failed", "timed_out", "interrupted", "start_failed"))
+    require(m["status"] in ("completed", "failed", "timed_out", "interrupted", "start_failed", "cancelled"))
+    if "cancelled" in m:
+        require(type(m["cancelled"]) is bool and m["cancelled"] == (m["status"] == "cancelled"))
+    if m["status"] == "cancelled":
+        require(m["cancelled"] and m["exitCode"] == 130 and isinstance(m["cancelReason"], str))
+    if m.get("jobActiveProcesses") is not None:
+        require(type(m["jobActiveProcesses"]) is int and m["jobActiveProcesses"] >= 0)
+        require(not m["terminationConfirmed"] or m["jobActiveProcesses"] == 0)
     require(isinstance(m["capture"], str) and m["capture"])
     streams = m["streams"]
     require(isinstance(streams, dict) and keys <= streams.keys() and
@@ -81,6 +114,9 @@ def read_meta(folder):
                 and entry["receivedSha256"] == m["sha256"][key])
         require(key in keys or (saved == 0 and entry["storedSha256"] == sha(b"")))
         require(isinstance(entry["captureStatus"], str) and entry["captureStatus"])
+        if "volumeSerial" in entry or "fileId" in entry:
+            require(key in keys and re.fullmatch("[0-9a-f]{16}", entry["volumeSerial"])
+                    and ID.fullmatch(entry["fileId"]))
         if m["capture"] == "complete" or entry["captureStatus"] == "complete":
             require(key in keys and size == saved and entry["receivedSha256"] == entry["storedSha256"]
                     and entry["captureStatus"] == "complete")
@@ -153,66 +189,206 @@ def inventory_size(path, issues):
 
 
 def exact(folder, m):
-    paths = list(folder.iterdir())
+    paths = sorted(folder.iterdir())
     require({p.name for p in paths} == set(m["managedFiles"]))
-    require(all(checked(p, folder).is_file() for p in paths))
+    # 路径均为已核验目录的单层固定文件名。只对目录项做无跟随统计，
+    # 补读和回收仍对每个实际打开的文件执行完整路径、句柄及身份检查。
+    for path in paths:
+        ordinary(path.lstat())
     return paths
 
 
-def prune(root, hours, cap, need=0, *, issues=None, reserve=0, project=None):
-    """调用方持有总锁。只回收清单、归属、租约均通过复核的目录。"""
-    valid = dict(records(root, issues))
-    entries = []
+def usage(root, issues, deadline=None):
+    """分开统计有效记录、未完成写入与孤儿。已知记录的元数据不占流配额。"""
+    entries: list[tuple] = []
+    counts: dict[str, dict] = {}
     used = count = 0
-    now = time.time()
-    for folder in root.iterdir():
+    if stat_or_none(root) is None:
+        return entries, counts, used, count
+    for folder in sorted(root.iterdir()):
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("运行区清点超时")
         if folder.name == ".lock":
-            continue
-        m = valid.get(folder)
-        if m is None:
-            used += inventory_size(folder, issues)
             continue
         count += 1
         try:
-            files = exact(folder, m)
-            size = 0
-            for path in files:
-                if path.name not in CORE:
-                    # 写入者可能尚未关闭，目录项长度可能滞后。
-                    with path.open("rb") as f:
-                        verify_file(f, path)
-                        size += os.fstat(f.fileno()).st_size
+            require(ID.fullmatch(folder.name) and checked(folder, root).is_dir())
+            meta = read_meta(folder)
         except INVALID:
-            warn(issues, folder, "manifest_mismatch")
+            warn(issues, folder, "invalid_or_orphan")
             used += inventory_size(folder, issues)
             continue
-        used += size
-        if m["status"] != "running" and (project is None or m["project"] == project):
-            entries.append((m["started"], folder, m, size))
-    for started, folder, m, size in sorted(entries):
-        if (started + hours * 3600 > now and used + need <= cap
-                and count + reserve <= DEFAULTS["maxRecords"]):
-            continue
         try:
-            lease = acquire(folder)
-            if not lease:
+            size = 0
+            for path in exact(folder, meta):
+                if path.name in CORE:
+                    continue
+                if meta["status"] == "running":
+                    # Windows 写入者关闭句柄前目录项长度可能滞后。
+                    with checked(path, folder).open("rb") as f:
+                        verify_file(f, path)
+                        size += os.fstat(f.fileno()).st_size
+                else:
+                    size += path.stat().st_size
+            entries.append((meta["started"], folder, meta, size))
+        except INVALID:
+            warn(issues, folder, "manifest_mismatch")
+            warn(issues, folder, "evidence_drift")
+            size = inventory_size(folder, issues)
+        used += size
+        stats = counts.setdefault(meta["project"], dict(records=0, bytes=0))
+        stats["records"] += 1
+        stats["bytes"] += size
+    return sorted(entries), counts, used, count
+
+
+class Busy(ValueError):
+    pass
+
+
+def evidence(folder, meta, size, *, remove=False, expected=None):
+    """调用者持有区域锁。先锁租约和全部文件，再决定是否标记删除。"""
+    lease = acquire(folder)
+    if not lease:
+        raise Busy("active_lease")
+    with lease, ExitStack() as handles:
+        require(meta["status"] != "running")
+        files = exact(folder, meta)
+        mode = "delete" if remove else "rb"
+        doc = handles.enter_context(open_file("meta.json", mode, folder))
+        blob = doc.read(BLOCK + 1)
+        require(len(blob) <= BLOCK and json.loads(blob) == meta)
+        proof = dict(directory=directory_id(folder, folder), meta=file_id(doc),
+                     digest=sha(blob), lease=file_id(lease), streams={})
+        require(os.fstat(lease.fileno()).st_size == 0)
+        for handle in (lease, doc):
+            check_streams(msvcrt.get_osfhandle(handle.fileno()))
+        opened = []
+        actual = 0
+        for path in files:
+            if path.name in CORE:
                 continue
-            with lease:
-                require(read_meta(folder)["managedFiles"] == m["managedFiles"])
-                files = exact(folder, m)
-                for f in files:
-                    if f.name not in CORE:
-                        checked(f, folder).unlink()
-            checked("lease", folder).unlink()
-            checked("meta.json", folder).unlink()
-            folder.rmdir()
+            f = handles.enter_context(open_file(path, mode, folder))
+            check_streams(msvcrt.get_osfhandle(f.fileno()))
+            entry = meta["streams"][path.stem]
+            proof["streams"][path.name] = verify_stream_id(f, entry)
+            length = os.fstat(f.fileno()).st_size
+            require(length == entry["storedBytes"])
+            require(hashlib.file_digest(f, "sha256").hexdigest() == entry["storedSha256"])
+            actual += length
+            opened.append(f)
+        require(actual == size)
+        token = sha(data(proof))
+        if not remove:
+            return token
+        require(expected is None or expected == token)
+        for f in opened:
+            delete_on_close(f)
+        delete_on_close(doc)
+    with open_file("lease", "delete", folder) as last:
+        require(file_id(last) == proof["lease"])
+        delete_on_close(last)
+    require(directory_id(folder, folder) == proof["directory"])
+    folder.rmdir()
+    return token
+
+
+def prune(root, hours, cap, need=0, *, issues=None, reserve=0, project=None, deadline=None):
+    """本项目按请求留存期淘汰。其他项目只能在容量不足时按区域留存期回收。"""
+    require(root == runs_root(root.parent))
+    entries, _, used, count = usage(root, issues, deadline)
+    now = time.time()
+    # 先过期，再按需淘汰本项目最早的记录。租约失败不阻塞其他候选。
+    def priority(row):
+        started, _, m, _ = row
+        own = project is None or m["project"] == project
+        expired = started + (hours if own else DEFAULTS["retentionHours"]) * 3600 <= now
+        return 0 if own and expired else 1 if expired else 2 if own else 3
+
+    candidates = [r for r in entries if r[2]["status"] != "running" and priority(r) < 3]
+    if reserve and (used + need - sum(r[3] for r in candidates) > cap
+                    or count + reserve - len(candidates) > DEFAULTS["maxRecords"]):
+        raise StorageFull("运行记录容量或数量不足，存在不可淘汰记录，请用 RunsPlan 检查", issues)
+    for row in sorted(candidates, key=priority):
+        if deadline is not None and time.monotonic() >= deadline:
+            raise TimeoutError("运行区回收超时")
+        level = priority(row)
+        if level and used + need <= cap and count + reserve <= DEFAULTS["maxRecords"]:
+            break
+        _, folder, meta, size = row
+        try:
+            evidence(folder, meta, size, remove=True)
+        except Busy:
+            warn(issues, folder, "active_lease")
+        except INVALID:
+            warn(issues, folder, "evidence_drift")
+        else:
             used -= size
             count -= 1
-        except INVALID:
-            warn(issues, folder, "prune_failed")
-    if reserve and count + reserve > DEFAULTS["maxRecords"]:
-        raise ValueError("运行记录数量已达上限")
+    if reserve and (count + reserve > DEFAULTS["maxRecords"] or used + need > cap):
+        kind = "数量" if count + reserve > DEFAULTS["maxRecords"] else "容量"
+        raise StorageFull(f"运行记录{kind}已达上限，其他项目未过期、租约占用或存证异常，请用 RunsPlan 检查", issues)
     return used
+
+
+def runs_plan(root, project, run_id, expired):
+    issues: list[dict] = []
+    entries, counts, used, total = usage(root, issues)
+    now = time.time()
+    matches, skipped = [], []
+    for started, folder, meta, size in entries:
+        if project and meta["project"] != project or run_id and folder.name != run_id:
+            continue
+        reason = None
+        try:
+            proof = evidence(folder, meta, size)
+        except Busy:
+            reason = "active_lease"
+        except INVALID:
+            reason = "evidence_drift"
+        else:
+            if expired and started + DEFAULTS["retentionHours"] * 3600 > now:
+                reason = "not_expired"
+        if reason:
+            skipped.append(dict(id=folder.name, reason=reason))
+        else:
+            matches.append(dict(id=folder.name, project=meta["project"], bytes=size, proof=proof))
+    skipped.extend(entry for entry in issues if entry["reason"] != "manifest_mismatch")
+    plan = dict(area=str(root.parent), project=project, runId=run_id, expired=expired,
+                matches=matches, skipped=skipped, releaseBytes=sum(m["bytes"] for m in matches),
+                projects=counts, usedBytes=used, records=total)
+    plan["planId"] = sha(data(plan))
+    return plan
+
+
+def manage_runs(base, args):
+    if args.project is not None and not HASH.fullmatch(args.project):
+        raise ValueError("项目标识应为 64 位小写十六进制")
+    if args.run_id is not None and not ID.fullmatch(args.run_id):
+        raise ValueError("运行标识应为 32 位小写十六进制")
+    root = checked("runs", base)
+    # 默认只选过期记录。显式指定单条运行或项目时可以预演定向清理。
+    expired = args.expired or not (args.project or args.run_id)
+    path = checked(".lock", root)
+    with ExitStack() as locks:
+        ledger = None
+        if stat_or_none(path) is not None:
+            ledger = locks.enter_context(open_file(path, "r+b", root))
+            locks.enter_context(locked_file(ledger))
+        plan = runs_plan(root, args.project, args.run_id, expired)
+        if args.action == "RunsPlan":
+            return dict(plan, status="PASS", readOnly=True)
+        if plan["planId"] != args.plan_id:
+            raise ValueError("回收计划已变化，请重新 RunsPlan")
+        if plan["matches"] and ledger is None:
+            raise ValueError("运行区缺少总锁")
+        for row in plan["matches"]:
+            folder = checked(row["id"], root)
+            evidence(folder, read_meta(folder), row["bytes"], remove=True, expected=row["proof"])
+        if plan["matches"]:
+            account(ledger, plan["usedBytes"] - plan["releaseBytes"])
+        return dict(status="PASS", planId=plan["planId"], removed=len(plan["matches"]),
+                    releasedBytes=plan["releaseBytes"], skipped=plan["skipped"])
 
 
 def account(f, used):
@@ -224,7 +400,8 @@ def account(f, used):
 
 
 class Capture:
-    def __init__(self, base, run_id=None, cap=None, hours=None, *, project=None):
+    def __init__(self, base, run_id=None, cap=None, hours=None, *, project=None, deadline=None):
+        limits(cap, hours)
         self.root = runs_root(base)
         self.project = project or project_id(WORK_ROOT)
         self.id = run_id if run_id is not None else uuid.uuid4().hex
@@ -234,7 +411,7 @@ class Capture:
         self.lock = self.root / ".lock"
         self.cap = DEFAULTS["maxBytes"] if cap is None else cap
         self.hours = DEFAULTS["retentionHours"] if hours is None else hours
-        self.buffers, self.files = {}, {}
+        self.buffers, self.files, self.identities = {}, {}, {}
         self.received, self.stored = {}, {}
         self.sizes, self.saved = {}, {}
         self.issues = []
@@ -243,10 +420,10 @@ class Capture:
         self.started = time.time()
         self.meta = self.dir / "meta.json"
         self.initial = None
-        with lock(self.lock, base=self.root) as ledger:
+        with lock(self.lock, base=self.root, deadline=deadline) as ledger:
             if checked(self.dir, self.root).exists():
                 raise ValueError("运行标识已占用")
-            account(ledger, self.recount(reserve=1))
+            account(ledger, self.recount(need=1, reserve=1, deadline=deadline))
             self.dir.mkdir()
             self.lease = open_file("lease", "xb", self.dir)
             try:
@@ -256,9 +433,9 @@ class Capture:
                 self.lease.close()
                 raise
 
-    def recount(self, need=0, reserve=0):
+    def recount(self, need=0, reserve=0, deadline=None):
         return prune(self.root, self.hours, self.cap, need, issues=self.issues,
-                     reserve=reserve, project=self.project)
+                     reserve=reserve, project=self.project, deadline=deadline)
 
     def publish(self, result):
         doc = dict(result, schema=2, owner="agywin", id=self.id, started=self.started,
@@ -283,6 +460,7 @@ class Capture:
 
     def flush(self, key):
         buf = self.buffers[key]
+        before = self.saved[key]
         try:
             if self.ledger is None:
                 self.ledger = open_file(self.lock, "a+b", self.root)
@@ -299,11 +477,12 @@ class Capture:
                 try:
                     if key not in self.files:
                         self.files[key] = open_file(key + ".bin", "xb", self.dir)
+                        self.identities[key] = file_id(self.files[key])
                         self.publish(dict(status="running"))
                     f = self.files[key]
                     try:
                         n = f.write(memoryview(buf)[:reserve]) or 0
-                    except OSError:
+                    except (OSError, KeyboardInterrupt):
                         n = max(0, min(reserve, os.fstat(f.fileno()).st_size - self.saved[key]))
                         raise
                     if n < len(buf):
@@ -313,34 +492,48 @@ class Capture:
                     self.saved[key] += n
                     if n != reserve:
                         account(ledger, used + n)
+        except KeyboardInterrupt:
+            # 保留未写部分供排空阶段提交，已经计入哈希的前缀不能再写一次。
+            self.buffers[key] = buf[self.saved[key] - before:]
+            raise
         except (OSError, ValueError) as exc:
             self.error = type(exc).__name__
-        finally:
-            self.buffers[key] = bytearray()
+        self.buffers[key] = bytearray()
 
-    def finish(self, result):
+    def finalize(self, result, interrupt):
+        for key in self.buffers:
+            if not self.error and (key not in self.files or not self.files[key].closed):
+                self.flush(key)
+        for f in self.files.values():
+            try:
+                f.close()
+            except OSError:
+                self.error = "close_error"
+        if self.saved != self.sizes or self.sizes.keys() != self.files.keys():
+            self.error = self.error or "incomplete"
+        result.setdefault("stages", [])
+        result.update(capture=self.error or "complete", bytes=self.sizes,
+                      project=self.project, storageWarnings=self.issues,
+                      sha256={k: h.hexdigest() for k,h in self.received.items()})
+        result["streams"] = {
+            k: dict(**self.identities.get(k, {}), receivedBytes=size, storedBytes=self.saved[k],
+                    receivedSha256=result["sha256"][k], storedSha256=self.stored[k].hexdigest(),
+                    captureStatus="complete" if k in self.files and size == self.saved[k]
+                    and self.error not in ("incomplete", "close_error") else self.error or "missing")
+            for k,size in self.sizes.items()
+        }
+        with lock(self.lock, base=self.root):
+            if interrupt and interrupt.is_set():
+                set_cancelled(result)
+            self.publish(result)
+
+    def finish(self, result, interrupt=None):
         try:
-            for key in self.buffers:
-                if not self.error:
-                    self.flush(key)
-            for f in self.files.values():
-                try:
-                    f.close()
-                except OSError:
-                    self.error = "close_error"
-            result.setdefault("stages", [])
-            result.update(capture=self.error or "complete", bytes=self.sizes,
-                          project=self.project, storageWarnings=self.issues,
-                          sha256={k: h.hexdigest() for k,h in self.received.items()})
-            result["streams"] = {
-                k: dict(receivedBytes=size, storedBytes=self.saved[k],
-                        receivedSha256=result["sha256"][k], storedSha256=self.stored[k].hexdigest(),
-                        captureStatus="complete" if k in self.files and size == self.saved[k]
-                        and self.error not in ("incomplete", "close_error") else self.error or "missing")
-                for k,size in self.sizes.items()
-            }
-            with lock(self.lock, base=self.root):
-                self.publish(result)
+            try:
+                self.finalize(result, interrupt)
+            except KeyboardInterrupt:
+                set_cancelled(result)
+                self.finalize(result, interrupt)
         except (OSError, ValueError):
             result["capture"] = "metadata_error"
         finally:
@@ -349,6 +542,12 @@ class Capture:
                     self.ledger.close()
             finally:
                 self.lease.close()
+
+
+def set_cancelled(result):
+    result.update(status="cancelled", cancelled=True, exitCode=130, error="KeyboardInterrupt",
+                  cancelReason="KeyboardInterrupt", drainReason="cancelled",
+                  sideEffectsUncertain=any(s["resumed"] for s in result.get("stages", [])))
 
 
 def locate(base, run_id, project=None):

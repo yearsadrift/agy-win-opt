@@ -14,18 +14,16 @@ import stat
 import subprocess as sp
 import sys
 import time
-import winreg
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from agywin.common import LOCAL, checked  # noqa: E402
-from agywin.doctor import CLI, MACHINE  # noqa: E402
+from agywin.doctor import CLI  # noqa: E402
 from agywin.native import Job, assign, CREATE_SUSPENDED  # noqa: E402
-from agywin.targets import fingerprint, inventory  # noqa: E402
+from agywin.targets import fingerprint, inventory, host_roots  # noqa: E402
 
 BASE = ROOT / ".sandbox"
-CONFIG = Path.home() / ".gemini/config"
-SETTINGS = CONFIG.parent / "antigravity-cli/settings.json"
+FIXTURE = None
 INSTALLED = CLI
 PINNED = {}
 
@@ -82,10 +80,20 @@ def summary(obj):
     return sha(json.dumps(obj, sort_keys=True, default=str).encode())
 
 
+def fixture_path(relative):
+    if FIXTURE is None:
+        raise ValueError("此探针需要 --fixture-root 指定 .sandbox 下的隔离夹具")
+    root = checked(FIXTURE, BASE)
+    if root == BASE or not root.is_dir():
+        raise ValueError("夹具需要独立目录")
+    return checked(relative, root)
+
+
 def snapshot():
     items = {}
 
-    def visit(path, key):
+    def visit(path, key, *, recurse=True):
+        checked(path, path)
         try:
             s = path.lstat()
         except FileNotFoundError:
@@ -96,34 +104,22 @@ def snapshot():
         if s.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise ValueError("宿主检查不跟随重解析点")
         if stat.S_ISDIR(s.st_mode):
-            for child in path.iterdir():
-                visit(child, f"{key}/{child.name}")
+            if recurse:
+                for child in path.iterdir():
+                    visit(child, f"{key}/{child.name}")
         else:
             row.append(sha(path.read_bytes()))
 
-    visit(CONFIG, "config")
-    visit(LOCAL / "AgyWin", "managed")
-    visit(SETTINGS, "cli")
-    for i, directory in enumerate(
-        (
-            Path.home() / "Documents/PowerShell",
-            Path(os.environ["ProgramFiles"]) / "PowerShell/7",
-            Path.home() / "Documents/WindowsPowerShell",
-            Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0",
-        )
+    managed, config = host_roots()
+    for path, key in (
+        (config, "config"), (config / "rules", "config/rules"),
+        (config / "skills", "config/skills"), (managed, "managed"),
     ):
-        for filename in ("profile.ps1", "Microsoft.PowerShell_profile.ps1"):
-            visit(directory / filename, f"profile/{i}/{filename}")
-    for name, hive, key in (
-        ("user", winreg.HKEY_CURRENT_USER, "Environment"),
-        ("machine", winreg.HKEY_LOCAL_MACHINE, MACHINE),
-    ):
-        with winreg.OpenKey(hive, key) as reg:
-            info = winreg.QueryInfoKey(reg)
-            items[name] = [
-                info[2],
-                summary(sorted(winreg.EnumValue(reg, i) for i in range(info[1]))),
-            ]
+        visit(path, key, recurse=False)
+    visit(config / "rules/agy-windows.md", "config/rules/agy-windows.md", recurse=False)
+    visit(config / "skills/agy-windows", "config/skills/agy-windows")
+    visit(managed / "active.json", "managed/active.json", recurse=False)
+    visit(managed / "control/ownership.json", "managed/control/ownership.json", recurse=False)
     return items
 
 

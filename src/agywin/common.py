@@ -11,6 +11,7 @@ import os
 import re
 import stat
 import sys
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -193,8 +194,9 @@ def open_file(path, mode="rb", base=INSTALL_ROOT, *, linked=False):
         previous = path.lstat()
     except FileNotFoundError:
         previous = None
-    if mode == "rb":
-        h = win.CreateFile(str(path), 0x80000000, 1, 0, 3, 0x00200000, 0)
+    if mode in ("rb", "delete"):
+        access = 0x80000000 | (0x10000 if mode == "delete" else 0)
+        h = win.CreateFile(str(path), access, 1, 0, 3, 0x00200000, 0)
         try:
             fd = msvcrt.open_osfhandle(h, os.O_RDONLY | os.O_BINARY)
         except BaseException:
@@ -299,9 +301,20 @@ def atomic(path, blob, before=None, *, base=INSTALL_ROOT):
 
 
 @contextmanager
-def locked_file(f):
+def locked_file(f, deadline=None):
     f.seek(0)
-    msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+    if deadline is None:
+        msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+    else:
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("等待运行区锁超时")
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except PermissionError:
+                time.sleep(min(0.01, left))
     try:
         yield f
     finally:
@@ -310,7 +323,7 @@ def locked_file(f):
 
 
 @contextmanager
-def lock(path, *, base=INSTALL_ROOT):
+def lock(path, *, base=INSTALL_ROOT, deadline=None):
     checked(path, base).parent.mkdir(parents=True, exist_ok=True)
-    with open_file(path, "a+b", base) as f, locked_file(f):
+    with open_file(path, "a+b", base) as f, locked_file(f, deadline):
         yield f

@@ -8,6 +8,6 @@ param(
 . (Join-Path $PSScriptRoot '_common.ps1')
 $items = @('Doctor')
 if ($HostTarget) { $items += '--host' }
-elseif ($Sandbox) { $items += @('--area',$Sandbox) }
+elseif ($PSBoundParameters.ContainsKey('Sandbox')) { $items += @('--area',$Sandbox) }
 if ($Quick) { $items += '--quick' }
 Invoke-AgyAdmin -PythonExe $PythonExe -Items $items

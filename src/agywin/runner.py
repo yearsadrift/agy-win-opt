@@ -1,8 +1,9 @@
 """挂起创建整条管道，下游先恢复。监控、读取和交付分别计时。"""
 
 import os
+import signal
 from queue import Queue, Empty, Full
-from threading import Event, Thread
+from threading import Event, Thread, current_thread, main_thread
 import sys
 import time
 import uuid
@@ -14,11 +15,13 @@ from .store import Capture, ID
 
 
 class Watchdog:
-    def __init__(self, job, timeout, idle):
+    def __init__(self, job, deadline, idle, interrupt):
         self.job = job
-        self.start = time.monotonic()
-        self.deadline = self.start + timeout if timeout else None
+        self.interrupt = interrupt
+        self.deadline = deadline
         self.idle = idle
+        self.blocked = set()
+        self.backpressure = False
         self.last_io = None
         self.reason = None
         self.stop_deadline = None
@@ -28,15 +31,26 @@ class Watchdog:
     def activity(self):
         self.last_io = time.monotonic()
 
+    def pressure(self, channel, blocked):
+        if blocked:
+            self.backpressure = True
+            self.blocked.add(channel)
+        elif channel in self.blocked:
+            self.activity()
+            self.blocked.discard(channel)
+
     def expired(self):
         now = time.monotonic()
         if self.deadline is not None and now >= self.deadline:
             return "total"
-        if self.idle and self.last_io is not None and now - self.last_io >= self.idle:
+        if (self.idle and not self.blocked and self.last_io is not None
+                and now - self.last_io >= self.idle):
             return "idle"
         return None
 
     def check(self):
+        if self.interrupt.is_set():
+            raise KeyboardInterrupt
         reason = self.reason or self.expired()
         if reason:
             self.reason = reason
@@ -45,7 +59,7 @@ class Watchdog:
     def watch(self):
         while not self.done.wait(0.01):
             reason = self.expired()
-            if reason:
+            if reason or self.interrupt.is_set():
                 self.reason = reason
                 self.stop_deadline = time.monotonic() + 5
                 self.job.stop(self.stop_deadline)
@@ -54,12 +68,19 @@ class Watchdog:
 
 def pump(fd, channel, queue, watch, cancel):
     def put(buf):
-        while not cancel.is_set():
+        try:
+            queue.put_nowait((channel, buf))
+        except Full:
+            watch.pressure(channel, True)
             try:
-                queue.put((channel, buf), timeout=0.1)
-                return
-            except Full:
-                continue
+                while not cancel.is_set():
+                    try:
+                        queue.put((channel, buf), timeout=0.05)
+                        return
+                    except Full:
+                        continue
+            finally:
+                watch.pressure(channel, False)
 
     try:
         while not cancel.is_set() and (block := os.read(fd, DEFAULTS["chunkBytes"])):
@@ -128,6 +149,20 @@ def problem(states):
 
 
 def execute(opts, stages):
+    # 真实 Ctrl+C 先请求停止，避免异步打断挂起进程登记或元数据发布。
+    interrupt = Event()
+    if current_thread() is not main_thread() or signal.getsignal(signal.SIGINT) != signal.default_int_handler:
+        return run(opts, stages, interrupt)
+    previous = signal.signal(signal.SIGINT, lambda *_: interrupt.set())
+    try:
+        return run(opts, stages, interrupt)
+    finally:
+        signal.signal(signal.SIGINT, previous)
+
+
+def run(opts, stages, interrupt):
+    start = time.monotonic()
+    deadline = start + opts.timeout if opts.timeout else None
     if not isinstance(stages, list) or not 1 <= len(stages) <= 16:
         raise ValueError("管道必须有 1 至 16 个阶段")
     if opts.redact_strict:
@@ -158,17 +193,13 @@ def execute(opts, stages):
     sizes = dict.fromkeys(["stdout", *errkeys], 0)
     previews: dict[str, Preview] = {}
     failure = None
-    states = [dict(created=False, resumed=False, exited=False, exitCode=None,
+    states = [dict(created=False, resumed=False, exited=False, exitCode=None, jobAssignment=None,
                    semantic="unknown") for _ in stages]
     capture = None
-    if not (opts.no_store or opts.sensitive):
-        capture = Capture(base, run_id, opts.max_bytes, opts.hours, project=opts.project)
-    for key in sizes:
-        if capture:
-            capture.write(key, b"")
-        if opts.mode != "raw" and not opts.redact_strict:
-            enc = opts.encoding if key == "stdout" else opts.stderr_encoding or opts.encoding
-            previews[key] = Preview(opts.mode, enc)
+    storing = not (opts.no_store or opts.sensitive)
+    init_error = None
+    cancelled = False
+    active = None
     cancel = Event()
     pending = set()
     broken = set()
@@ -179,7 +210,6 @@ def execute(opts, stages):
     started = False
     failed_stage = None
     job = watch = raw = drain_end = None
-    start = time.monotonic()
 
     def pipe():
         pair = os.pipe()
@@ -213,18 +243,30 @@ def execute(opts, stages):
                         raw.queue.put((key, buf), timeout=0.02)
                         break
                     except Full:
-                        if drain_end is None and (watch.reason or None not in job.statuses()):
+                        watch.pressure("delivery", True)
+                        if drain_end is None and (watch.reason or interrupt.is_set() or None not in job.statuses()):
                             drain_end = time.monotonic() + 5
                         if drain_end is not None and time.monotonic() >= drain_end:
                             delivery = "drain_timeout"
                             break
+                watch.pressure("delivery", False)
             elif key in previews:
                 previews[key].feed(buf)
 
     codes = []
     try:
+        if storing:
+            capture = Capture(base, run_id, opts.max_bytes, opts.hours,
+                              project=opts.project, deadline=deadline)
+        for key in sizes:
+            if capture:
+                capture.write(key, b"")
+            if opts.mode != "raw" and not opts.redact_strict:
+                enc = opts.encoding if key == "stdout" else opts.stderr_encoding or opts.encoding
+                previews[key] = Preview(opts.mode, enc)
         job = Job()
-        watch = Watchdog(job, opts.timeout, opts.idle)
+        watch = Watchdog(job, deadline, opts.idle, interrupt)
+        watch.check()
         watch.thread.start()
         for i, argv in enumerate(stages):
             failed_stage = i
@@ -245,7 +287,7 @@ def execute(opts, stages):
             each.append((err, errkeys[i]))
             watch.check()
             pid = job.spawn(spec, (src, out, writer), cwd)
-            states[i].update(created=True, pid=pid)
+            states[i].update(created=True, pid=pid, jobAssignment=job.assignments[i])
             watch.check()
             for fd in (src, out, writer):
                 close(fd)
@@ -278,19 +320,32 @@ def execute(opts, stages):
                 consume(*queue.get(timeout=0.01))
             except Empty:
                 pass
-    except Exception as exc:
+    except (KeyboardInterrupt, Exception) as exc:
         failure = type(exc).__name__
+        cancelled = isinstance(exc, KeyboardInterrupt)
+        if storing and capture is None:
+            init_error = exc
     finally:
         if watch:
             watch.done.set()
             if watch.thread.ident is not None:
                 watch.thread.join()
         reason = watch.reason if watch else None
+        if interrupt.is_set():
+            cancelled, failure = True, "KeyboardInterrupt"
+        if not watch and deadline is not None and time.monotonic() >= deadline:
+            reason = "total"
         if job:
+            stop_end = (watch.stop_deadline if watch else None) or time.monotonic() + 5
             try:
-                # 看门线程触发时可能仍在 CreateProcessW，补收晚入作业的挂起进程。
-                if not started or failure:
-                    job.stop(watch.stop_deadline if watch else None)
+                # 正常退出的直接子进程也可能留下持有管道的孙进程。
+                if not started or failure or reason or job.active():
+                    job.stop(stop_end)
+                active = job.wait_empty(stop_end)
+            except OSError:
+                job.errors.append("job_accounting")
+                job.stop(stop_end)
+            try:
                 codes = job.statuses()
             except OSError:
                 failure = failure or "process_status"
@@ -312,6 +367,12 @@ def execute(opts, stages):
             except Empty:
                 delivery = "drain_timeout"
                 break
+            except KeyboardInterrupt:
+                cancelled = True
+                failure = "KeyboardInterrupt"
+            except Exception as exc:
+                failure = failure or type(exc).__name__
+                delivery = "drain_error"
         cancel.set()
         for thread in readers:
             thread.join(max(0, drain_end - time.monotonic()))
@@ -321,30 +382,43 @@ def execute(opts, stages):
             delivery = raw.finish(drain_end) or delivery
         # Windows CRT 往已关闭的管道写入时也可能返回 EINVAL，须同时观察到下游先退出。
         describe(states, stages, specs, codes, broken | (early & invalid_write))
+        if interrupt.is_set():
+            cancelled, failure = True, "KeyboardInterrupt"
         bad = problem(states)
         if delivery != "complete":
             failure = failure or delivery
-        if job and (job.errors or job.unconfirmed):
+        if job and (job.errors or job.unconfirmed or active != 0):
             failure = failure or "job_cleanup"
-        code = 124 if reason else 125 if failure else (bad or states[-1])["exitCode"]
+        code = 130 if cancelled else 124 if reason else 125 if failure else (bad or states[-1])["exitCode"]
+        if code is None:
+            code, failure = 125, "process_status"
         uncertain = any(s["resumed"] for s in states) and bool(reason or failure)
         result = dict(
             id=run_id,
-            status="timed_out" if reason else "start_failed" if not started else
+            status="cancelled" if cancelled else "timed_out" if reason else "start_failed" if not started else
                 "interrupted" if failure else "failed" if bad else "completed",
             exitCode=code, stages=states, failedStage=failed_stage,
             sideEffectsUncertain=uncertain, timeout=reason, error=failure, bytes=sizes,
+            cancelled=cancelled, cancelReason="KeyboardInterrupt" if cancelled else None,
+            terminationScope="job" if job else "none", jobActiveProcesses=active,
+            backpressure=bool(watch and watch.backpressure),
+            drainReason=delivery if delivery != "complete" else "cancelled" if cancelled
+                else reason or failure or "eof",
             terminationConfirmed=all(not s["created"] or s["exited"] for s in states)
-                and not (job and job.unconfirmed),
+                and (not job or active == 0 and not job.unconfirmed),
             unconfirmedPids=job.unconfirmed if job else [],
             jobAssignment=job.assignment if job else None,
             cleanupErrors=job.errors if job else [], delivery=delivery,
             durationMs=round(1000 * (time.monotonic() - start), 2), capture="disabled",
         )
+        if init_error:
+            result.update(capture="init_failed", message=str(init_error)[:500],
+                          storageWarnings=getattr(init_error, "issues", []))
         if capture:
-            if delivery in ("pipe_read", "drain_timeout") or not result["terminationConfirmed"]:
+            if delivery in ("pipe_read", "drain_timeout", "drain_error") or not result["terminationConfirmed"]:
                 capture.error = capture.error or "incomplete"
-            capture.finish(result)
+            capture.finish(result, interrupt)
+            code = result["exitCode"]
     if opts.mode != "raw":
         if previews:
             result["views"] = {key: p.result() for key, p in previews.items()}

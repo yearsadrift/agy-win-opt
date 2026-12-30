@@ -37,8 +37,8 @@ function Invoke-AgyAdmin {
     $ErrorActionPreference = 'Stop'
     $PSNativeCommandUseErrorActionPreference = $false
     try {
-        if (-not $PythonExe -and $Items -contains '--host') {
-            # 宿主模式只从仓库固定策略选择，不查询 PATH 或注册表。
+        if (-not $PythonExe -and ($Items -contains '--host' -or $Items[0] -eq 'Doctor')) {
+            # Doctor 和宿主模式只从仓库固定策略选择，不查询 PATH 或注册表。
             $policy = Join-Path $PSScriptRoot '../config/tool-policy.json'
             $PythonExe = (Get-Content -LiteralPath $policy -Raw -Encoding UTF8 | ConvertFrom-Json).python
             if (-not $PythonExe) { throw 'Missing pinned Python. Specify -PythonExe.' }

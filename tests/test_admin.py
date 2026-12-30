@@ -1,10 +1,13 @@
 import json
+from pathlib import Path
 from unittest.mock import patch
 import subprocess as sp
 
 from agywin.audit import audit, frontmatter
+from agywin import doctor, manage
 from agywin.common import ROOT, TOOLS, data, digest
 from agywin.manage import Sandbox, inventory
+from agywin.store import Capture, reading
 from support import Case, PY
 
 
@@ -52,6 +55,81 @@ class Management(Case):
         )
         self.assertEqual(process.returncode, 0, process.stderr[:600])
         return json.loads(process.stdout)
+
+    def logs(self, action, *args, rc=0, compat=False):
+        script = "manage.py" if compat else "admin.py"
+        result = sp.run([*PY, ROOT / "management" / script, action, "--area", self.key, *args],
+                        cwd=self.base, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, rc, (result.stdout[:500], result.stderr))
+        self.assertEqual(len(result.stdout.splitlines()), 1)
+        return json.loads(result.stdout)
+
+    def test_runs_plan_prune(self):
+        self.assertEqual(self.logs("RunsPlan", "--expired")["matches"], [])
+        self.assertFalse(list(self.base.iterdir()))
+        project = "a"*64
+        current = Capture(self.base, project=project)
+        current.write("stdout", b"keep")
+        current.finish(dict(status="completed"))
+        c = Capture(self.base, project=project)
+        c.write("stdout", b"erase")
+        c.started = 1
+        c.finish(dict(status="completed"))
+        opts = ("--expired", "--project", project)
+        before = {p: p.stat().st_mtime_ns for p in self.base.rglob("*")}
+        plan = self.logs("RunsPlan", *opts)
+        self.assertEqual(before, {p: p.stat().st_mtime_ns for p in self.base.rglob("*")})
+        self.assertEqual([m["id"] for m in plan["matches"]], [c.id])
+        self.assertEqual(plan["projects"][project], dict(records=2, bytes=9))
+        self.assertEqual(plan["releaseBytes"], 5)
+        self.assertIn(dict(id=current.id, reason="not_expired"), plan["skipped"])
+        self.logs("RunsPrune", *opts, rc=1)
+        with reading(self.base, c.id, project):
+            self.assertIn("active_lease", str(self.logs("RunsPlan", *opts)))
+            self.logs("RunsPrune", *opts, "--plan-id", plan["planId"], rc=1)
+        result = self.logs("RunsPrune", *opts, "--plan-id", plan["planId"], compat=True)
+        self.assertEqual((result["removed"], result["releasedBytes"]), (1, 5))
+        self.assertFalse(c.dir.exists())
+        self.assertTrue(current.meta.exists())
+        self.logs("RunsPrune", *opts, "--plan-id", plan["planId"], rc=1)
+
+    def test_runs_stale_and_drift(self):
+        records = []
+        for _ in range(2):
+            c = Capture(self.base)
+            c.write("stdout", b"same")
+            c.finish(dict(status="completed"))
+            records.append(c)
+        opts = ("--project", c.project)
+        plan = self.logs("RunsPlan", *opts)
+        self.assertEqual(len(plan["matches"]), 2)
+        self.logs("RunsPrune", "--run-id", c.id, "--plan-id", plan["planId"], rc=1)
+        stream = c.dir / "stdout.bin"
+        stream.rename(self.base / "old")
+        stream.write_bytes(b"same")
+        self.logs("RunsPrune", *opts, "--plan-id", plan["planId"], rc=1)
+        self.assertIn("evidence_drift", str(self.logs("RunsPlan", "--run-id", c.id)))
+        self.assertTrue(all(item.meta.exists() for item in records))
+
+    def test_doctor_scope(self):
+        fake = self.put("tool", "tools/test.exe")
+        with (patch.object(doctor, "APP", fake), patch.object(doctor, "CLI", fake),
+              patch.object(doctor, "TOOLS", {"python": fake}),
+              patch.object(Path, "home", side_effect=AssertionError("读取宿主目录")),
+              patch.object(doctor, "clean", side_effect=AssertionError("环境")),
+              patch.object(doctor, "reg", side_effect=AssertionError("注册表")),
+              patch.object(doctor, "safe_json", side_effect=AssertionError("配置")),
+              patch.object(doctor, "run", side_effect=AssertionError("主动探针"))):
+            for opts in ([], ["--quick"]):
+                report = manage.main(["Doctor", *opts])
+                self.assertEqual(report["status"], "PASS")
+                self.assertFalse(report["activeProbes"]["enabled"])
+                with patch.object(doctor, "agy_surface", side_effect=AssertionError("宿主探针")):
+                    simulated = manage.main(["Doctor", "--area", self.key, *opts])
+                self.assertEqual(simulated["integrity"]["sandbox"], "empty")
+                self.assertFalse(simulated["activeProbes"]["enabled"])
+        self.assertEqual(self.ps("Doctor")["mode"], "sandbox")
+        self.assertEqual(self.ps("Doctor", "-Quick")["mode"], "sandbox")
 
     def test_D01_plan(self):
         plan = self.box.prepare()[0]

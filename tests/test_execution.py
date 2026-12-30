@@ -3,7 +3,8 @@ import json
 import time
 from unittest.mock import patch
 
-from agywin.common import digest, sha
+from agywin import cli, native
+from agywin.common import digest, lock, sha
 from agywin.diagnostics import Preview
 from agywin.native import semantic
 from agywin.store import Capture, locate
@@ -12,6 +13,112 @@ from fixture import ROOTS
 
 
 class Execute(Case):
+    def inline(self, *args, rc=0):
+        with patch("agywin.runner.send") as send:
+            actual = cli.main(["--area", self.key, "run", "--mode", "diagnostic",
+                               "--cwd", str(self.base), *map(str, args)])
+        self.assertEqual(actual, rc)
+        return send.call_args.args[0]
+
+    def test_cancel_grandchild_and_query(self):
+        real = Preview.feed
+        def interrupt(view, chunk, *args):
+            real(view, chunk, *args)
+            if chunk:
+                raise KeyboardInterrupt
+        with patch.object(Preview, "feed", interrupt):
+            d = self.inline("--timeout", 8, "--", *FIX, "grand", "wait", rc=130)
+        m = json.loads(self.invoke("show", d["id"], "--meta").stdout)
+        self.assertEqual((m["status"], m["exitCode"], m["cancelled"]), ("cancelled", 130, True))
+        self.assertEqual((m["jobActiveProcesses"], m["terminationScope"]), (0, "job"))
+        self.assertEqual(m["cancelReason"], "KeyboardInterrupt")
+        self.assertTrue(m["terminationConfirmed"] and m["sideEffectsUncertain"])
+        self.assertEqual(m["capture"], "complete")
+        self.assertEqual(m["stages"], d["stages"])
+        self.assertIsInstance(m["stages"][0]["exitCode"], int)
+        pid = int(self.invoke("show", d["id"], "--raw").stdout)
+        ker = ct.windll.kernel32
+        ker.OpenProcess.restype = ct.c_void_p
+        if h := ker.OpenProcess(0x100000, False, pid):
+            try:
+                self.assertEqual(ker.WaitForSingleObject(ct.c_void_p(h), 1000), 0)
+            finally:
+                ker.CloseHandle(ct.c_void_p(h))
+
+    def test_job_query_failure(self):
+        with patch.object(native, "query_info", return_value=False):
+            d = self.inline("--", *PY, "-c", "pass", rc=125)
+        self.assertFalse(d["terminationConfirmed"])
+        self.assertIsNone(d["jobActiveProcesses"])
+        self.assertIn("job_accounting", d["cleanupErrors"])
+
+    def test_stage_assignment_partial_failure(self):
+        real = native.create_in_job
+        calls = []
+        def mixed(*args):
+            calls.append(True)
+            return None if len(calls) == 1 else real(*args)
+        stages = [[*PY, "-c", "pass"], [*PY, "-c", "import time;time.sleep(20)"]]
+        path = self.put(json.dumps(stages), "pipe.json")
+        start = native.Job.start
+        def partial(job, i):
+            if not i:
+                raise OSError
+            start(job, i)
+        with patch.object(native, "create_in_job", mixed), patch.object(native.Job, "start", partial):
+            d = self.inline("--pipeline", path, rc=125)
+        self.assertEqual([s["jobAssignment"] for s in d["stages"]], ["suspended_fallback", "creation"])
+        self.assertEqual([s["resumed"] for s in d["stages"]], [False, True])
+        self.assertTrue(d["terminationConfirmed"])
+        self.assertEqual(d["jobActiveProcesses"], 0)
+
+    def test_idle_queue_backpressure(self):
+        real = Preview.feed
+        paused = False
+        def slow(view, chunk, *args):
+            nonlocal paused
+            if chunk and not paused:
+                paused = True
+                time.sleep(.6)
+            real(view, chunk, *args)
+        with patch.object(Preview, "feed", slow):
+            d = self.inline("--idle", .25, "--no-store", "--", *FIX, "dual")
+        self.assertTrue(d["backpressure"])
+        self.assertIsNone(d["timeout"])
+        self.assertEqual(d["delivery"], "complete")
+
+    def test_signal_cancellation(self):
+        import signal
+
+        real = Preview.feed
+        previous = signal.getsignal(signal.SIGINT)
+        def stop(view, chunk, *args):
+            real(view, chunk, *args)
+            if chunk:
+                signal.raise_signal(signal.SIGINT)
+        with patch.object(Preview, "feed", stop):
+            d = self.inline("--timeout", 5, "--", *FIX, "grand", "wait", rc=130)
+        self.assertEqual(signal.getsignal(signal.SIGINT), previous)
+        self.assertEqual(d["jobActiveProcesses"], 0)
+        self.assertEqual(locate(self.base, d["id"])[1]["exitCode"], 130)
+
+    def test_capture_lock_timeout(self):
+        marker = self.base / "late"
+        with lock(self.base / "runs/.lock"):
+            d = self.diag(*PY, "-c", "open('late','w').close()", rc=124,
+                          opts=["--timeout", ".12"])
+        self.assertFalse(marker.exists())
+        self.assertEqual((d["capture"], d["timeout"]), ("init_failed", "total"))
+        self.assertLess(d["durationMs"], 2000)
+
+    def test_quota_init_failure(self):
+        self.put(b"123", "runs/foreign")
+        d = self.diag(*PY, "-c", "open('late','w').close()", rc=125, opts=["--max-bytes", "3"])
+        self.assertFalse((self.base / "late").exists())
+        self.assertEqual((d["status"], d["capture"]), ("start_failed", "init_failed"))
+        self.assertTrue(d["storageWarnings"])
+        self.assertIn("RunsPlan", d["message"])
+
     def test_X01_success(self):
         d = self.diag(*PY, "-c", "print('ok')")
         self.assertEqual((d["status"], d["exitCode"], d["capture"]), ("completed", 0, "complete"))
@@ -145,6 +252,8 @@ class Execute(Case):
     def test_X15_job_timeout(self):
         d = self.diag(*FIX, "grand", "wait", rc=124, opts=["--timeout", "0.75"])
         self.assertEqual(d["timeout"], "total")
+        self.assertTrue(d["terminationConfirmed"])
+        self.assertEqual(d["jobActiveProcesses"], 0)
         pid = int(d["views"]["stdout"]["preview"])
         ker = ct.windll.kernel32
         ker.OpenProcess.restype = ct.c_void_p

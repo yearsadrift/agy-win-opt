@@ -34,6 +34,7 @@ def parser():
             q.add_argument("--quick", action="store_true")
         if name == "show":
             q.add_argument("id")
+            q.add_argument("--safe", action="store_true")
             q.add_argument("--stream", default="stdout")
             q.add_argument("--stderr", action="store_true")
             g.add_argument("--meta", action="store_true")
@@ -59,9 +60,11 @@ def parser():
 
 
 def show(args):
-    from .diagnostics import Preview
-    from .store import locate, reading
+    from .diagnostics import Preview, safe_read
+    from .store import locate, reading, verify_stream_id
 
+    if args.safe and args.raw:
+        raise ValueError("--safe 与 --raw 互斥")
     base = area(args.area)
     if args.meta:
         send(locate(base, args.id, args.project)[1])
@@ -72,6 +75,7 @@ def show(args):
             raise ValueError("没有该流的捕获")
         entry = meta["streams"][key]
         with open_file(key + ".bin", base=folder) as f:
+            verify_stream_id(f, entry)
             info = None
             if args.errors or args.raw:
                 h = hashlib.sha256()
@@ -101,7 +105,10 @@ def show(args):
                         raise ValueError("请指定有效编码")
                     total = sum(counts[k] for k in ("lf", "cr", "crlf")) + int(not counts["terminal"])
                     lines = str(max(1, total - args.tail + 1)) + ":"
-                read_handle(f, sys.stdout.buffer, args.encoding, args.raw, lines, info=info)
+                if args.safe:
+                    safe_read(f, sys.stdout.buffer, info, lines)
+                else:
+                    read_handle(f, sys.stdout.buffer, args.encoding, args.raw, lines, info=info)
     return 0 if meta["capture"] == "complete" else 125
 
 
@@ -125,8 +132,9 @@ def main(argv=None):
         elif args.command == "run":
             from .runner import execute
 
-            if args.max_bytes is not None and args.max_bytes < 0:
-                raise ValueError("容量不能为负")
+            from .store import limits
+
+            limits(args.max_bytes, args.hours)
             if args.pipeline:
                 if args.argv:
                     raise ValueError("管道清单与命令行互斥")
