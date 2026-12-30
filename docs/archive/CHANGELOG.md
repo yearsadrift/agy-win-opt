@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-12-30 · v0.2.0（Wave 2A 跨机工具锁解耦 + 受管短入口 `d.ps1`）与真机升级
+
+- **实施范围**（提交 `3670c3f`，共 28 个文件，零常驻规则/Skill 变更、零在线模型消耗）：
+  - **W2-A 跨机器工具锁解耦**：[tool-policy.json](../../config/tool-policy.json) 升级为 schema 3 纯能力声明（核心 4 项 `python`/`pwsh`/`cmd`/`git`，可选 14 项含 `node`/`rg`，零本机盘符硬编码），实现跨 Windows 机器一致 `sourceSha256`；新增 [bindings.py](../../src/agywin/bindings.py) 生成以 SHA-256 命名的不可变绑定快照 `bindings/<bindingId>.json`，记录 `path`/`resolvedPath`/`volumeSerial`/`fileId`/`sha256`/`source`；新增 [Discover.ps1](../../management/Discover.ps1) 与 `Plan.ps1 -Rebind` / `Apply.ps1 -Rebind`（`RebindPlan`/`RebindApply`）；[management/_common.ps1](../../management/_common.ps1) 通过 `Get-AgyBoundPython` 解除对硬编码路径的依赖；运行时 `running()` 持命名读租约并 pin 住可执行文件句柄，任何身份漂移立报 `TOOL_DRIFT`。
+  - **W2-B 无全局 PATH 污染受管短入口 `d.ps1` 与双向迁移**：新增 [d.ps1](../../src/agywin/d.ps1) 模板并纳入八态原子事务（`releases/** → bindings/** → gemini/config/** → d.ps1 → active.json → ownership.json`），当前 pwsh 进程内直调绑定 Python、Win32 命名 `EventWaitHandle` 读写租约互斥、全链路重解析点与 SHA-256 核验、PowerShell AST 还原裸 `--`、维护态返回 `TRANSACTION_PENDING`（rc `125`）；新版事务归档独立存放在 `binding-transactions/` 保持旧 `control/transactions/` 洁净，确保 v0.1.1 ↔ v0.2.0 升级与原子回滚后旧管理器 `Verify` 仍为 `PASS / ACTIVE`。同步更新 [execution.md](../execution.md)、[transactions.md](../transactions.md)、[acceptance.md](../acceptance.md)、[AGENT_INSTALL_PROMPT.md](../AGENT_INSTALL_PROMPT.md) 与 [README.md](../../README.md)。
+- **离线门禁与真机升级验证**：
+  - 独立复跑 `tests/static.py`、`ruff`、`mypy`（14 个模块）、`benchmarks/stage4_verify.py`（8/8）及 `tests/suite.py`（**218/218** 通过，`544.78 s`，0 fail / 0 error / 0 skip，原 191 项全保留 + 新增 27 项）；[launcher.py](../../benchmarks/launcher.py) 实测 `d.ps1` 暖样本额外启动耗时中位数 `+17.30 ms`（逐轮配对 `+24.20 ms`），达标 `≤25 ms`。新发行指纹 `dad90e314f987f0c432ebf727c62854328c855f89f185262d3862c33de5342c9`。
+  - 真机由 v0.1.1（事务 `18fd76b4d9174f5d9a3f844247ced1e3`）经 `Discover -HostTarget` → `Plan -HostTarget -Tool 'node=D:\node.js\node.exe'`（`planId=86d030a52f1d5676c3e9e74122883bc88e14e0971a18b7850ac50310998405c6`，33 项增量变更）原子升级至 v0.2.0（新活动事务 `108db07c1a6748c8a77cdaf829054c00`，`bindingId=4796bebc2d4252c5fddfdb60bc262d3c20db45004390e4f9667ecc8d26db8b98`，18/18 工具全验通过）；不传 `-PythonExe` 的 `Verify` 与完整 `Doctor` 均为 `PASS / ACTIVE`。
+  - 外部中文方括号目录跨项目冒烟通过：`d.ps1` 精准透传裸 `--`/`-Verbose`/`中文[1]` 与退出码、`d.ps1 node` 命中绑定 `v24.22.3`、旧哈希入口 `doctor` 与 `show --encoding utf-8 --lines 1:5 --safe` 均正常，冒烟记录经 `RunsPrune` 清理后宿主复验 `Verify` 为 `PASS / ACTIVE` 且不带 `-Tool` 的 `Plan` 返回 `0 changes`。
+
 ## 2026-12-30 · v0.1.1（Wave 1 生产安全、事务恢复与证据加固）与真机升级
 
 - **实施范围**（提交 `2bc984e`，共 32 个文件，零常驻规则/Skill 变更、零在线模型消耗）：
