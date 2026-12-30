@@ -4,6 +4,19 @@
 
 ---
 
+## 2026-12-30 · v0.1.1（Wave 1 生产安全、事务恢复与证据加固）与真机升级
+
+- **实施范围**（提交 `2bc984e`，共 32 个文件，零常驻规则/Skill 变更、零在线模型消耗）：
+  - **W1-A 事务恢复加固**：修复 `Host.pending_id()` 在控制区暂存落盘后误判未知控制文件的恢复盲区，按活动事务状态精确推导唯一合法暂存路径；`preflight()` 与 `check_cleanup()` 补齐完整前驱链历史目录身份预检；`recover_unmarked()` 受控闭合未开始孤立归档与 `.pending-*` 暂存中断窗口。
+  - **W1-B 跨项目日志治理**：`store.py` 改为四级淘汰优先级，解决他项目过期日志饿死新项目问题且严守未过期跨项目隔离；回收删除前以 Win32 `FileDispositionInfo` 绑定已通过清单/大小/SHA-256/FileId/ADS 核验的句柄消除 TOCTOU 竞争（漂移拒删报 `evidence_drift`）；收紧 `--hours`/`--max-bytes` 不突破区域硬上限；`management/admin.py`（及 `manage.py`）新增 `RunsPlan` 与 `RunsPrune`。
+  - **W1-C 取消与 Job 收尾**：`runner.py` 主线程将 `SIGINT` 转为取消事件并统一进入终止、排空、存证收尾，返回退出码 `130` 与可查询取消元数据；`native.py` 接入 `QueryInformationJobObject` 核验 `jobActiveProcesses == 0`；区分队列背压与 `--idle` 空闲超时，并将运行区锁等待纳入总超时预算。
+  - **W1-D 脱敏与安全补读**：统一 `diagnostics.py` 的 `Filter` 跨窗/裸 `\r` 状态机，修复多行 PEM 跨 4096 扫描窗切分泄漏，扩展 URL 认证/Authorization 头/常见合成令牌识别；新增 `show --safe` 文本补读脱敏通道（从流首推进跨行状态，与 `--raw` 互斥）；通过无凭据块形状缓存将 32 MiB 变化日志耗时在同机配对测量中降低 34%–37%。
+  - **W1-E / W1-F 边界与评测修复**：收敛 `-Sandbox` 及无目标 `Doctor` 与 `benchmarks/stage4_*` 脚本对非受管共享配置的枚举；修复 `stage4_cases.py` 副作用计数、`.agents` 过滤与 `stage4_verify.py` 前缀放行漏洞，补充 `bench.py` 四模式启动及慢路径指标并新增 [test_benchmarks.py](../../tests/test_benchmarks.py)。同步更新 [execution.md](../execution.md)、[transactions.md](../transactions.md)、[acceptance.md](../acceptance.md)。
+- **离线门禁与真机升级验证**：
+  - 独立复跑 `tests/static.py`、`ruff`、`mypy`（13 模块）、`benchmarks/stage4_verify.py`（8/8）及 `tests/suite.py`（**191/191** 通过，`347.95 s`，0 fail / 0 error / 0 skip，原 156 项全保留 + 新增 35 项）。新发行指纹 `2b4a607fb264b72687a0063b6f55c8911241ba27e03fa67bf8b2fed7b03a8c51`。
+  - 真机由 v0.1.0（事务 `c48cbee59d8643c5a27b95d231d4d090`）经 `Plan -HostTarget`（`planId=58a126928f4986d0d97af7e1ce57a0d9ceff2d1ee6c847d8cc2eb8ec76c77abb`，29 项增量变更）原子升级至 v0.1.1（新活动事务 `18fd76b4d9174f5d9a3f844247ced1e3`），`Verify` 与完整 `Doctor` 均为 `PASS / ACTIVE`（`installedSha256 == sourceSha256`）。
+  - 外部中文方括号目录跨项目冒烟验证通过：`doctor`、`run --mode diagnostic`、`show --safe`、`show --safe --raw`（rc `125`）及 `RunsPlan/RunsPrune` 定向清理均通过，复验宿主 `Verify` 保持 `PASS / ACTIVE` 且幂等 `Plan` 零变更。
+
 ## 2026-12-29 · 新旧版本配对消融验证（只读评估）
 
 - **实验范围**：在用户明确解除旧项目只读禁令后，执行 `agy-cli-opt v0.2.6` vs `agy-win-opt v0.1.0`（阶段 4.5+5）5 组单变量 × 5 场景 × 2 轮共 50 次真实 `agy 1.6.5` 配对实测（`gemini-4-hydrogen-low --effort low --no-server`，`integrationScope=home`）与 6 项离线微基准/故障护栏对比；全程只读，发行源码、指纹与宿主生产态零改动。详表见[消融归档](ablation-old-vs-new.md)。
