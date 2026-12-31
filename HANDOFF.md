@@ -1,6 +1,6 @@
 # agywin 交接基线
 
-2026-12-30 · `D:\Agent\agy-win-opt` · **v0.3.0（Wave 3）** 已合入本地 `main`（`1853685`），真机从 v0.2.1 原子升级完成。宿主为 `ACTIVE`，保留 v0.1.0、v0.1.1、v0.2.0 和 v0.2.1 四个历史发行供回滚。本次变更未推送至[远端仓库](https://github.com/yearsadrift/agy-win-opt)。
+2026-12-30 · `D:\Agent\agy-win-opt` · **v0.3.0（Wave 3）** 已合入并推送至[远端仓库](https://github.com/yearsadrift/agy-win-opt) `main`（`1853685`），真机从 v0.2.1 原子升级完成。宿主为 `ACTIVE`，保留 v0.1.0、v0.1.1、v0.2.0 和 v0.2.1 四个历史发行供回滚。
 
 ## 生产状态与发行证据
 
