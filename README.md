@@ -1,25 +1,29 @@
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="agy-win-opt Banner" width="100%" />
+<img src="docs/assets/banner.svg" alt="agy-win-opt v0.3.1 Antigravity Windows Runtime Banner" width="100%" />
 
 <p>
   <a href="https://yearsadrift.github.io/agy-win-opt/"><img src="https://img.shields.io/badge/Docs_%26_Showcase-GitHub_Pages-38bdf8?style=for-the-badge&logo=githubpages&logoColor=white" alt="GitHub Pages" /></a>
+  <img src="https://img.shields.io/badge/Antigravity_(AGY)-Only-10b981?style=for-the-badge" alt="Antigravity Only" />
   <img src="https://img.shields.io/badge/Version-v0.3.1-6366f1?style=for-the-badge" alt="Version v0.3.1" />
   <img src="https://img.shields.io/badge/Platform-Windows_11_%2B_pwsh_7.4%2B-0284c7?style=for-the-badge&logo=powershell&logoColor=white" alt="Windows 11 + pwsh 7.4+" />
-  <img src="https://img.shields.io/badge/Python-3.14_(0_Deps)-10b981?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.14 0 Deps" />
+  <img src="https://img.shields.io/badge/Python-3.14_(0_Deps)-14b8a6?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.14 0 Deps" />
   <img src="https://img.shields.io/badge/Offline_Tests-318%2F318_Pass-22c55e?style=for-the-badge" alt="318/318 Tests Pass" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
+<h3>专用于 Google Antigravity（AGY）的 Windows 极简规则、按需技能与高护栏诊断执行器</h3>
+
 <p>
-  <strong>面向 Windows 的 Antigravity 极简规则、按需技能与高护栏诊断执行器</strong><br/>
-  零全局宿主污染 · 常驻规则仅 410 B（~159 tok） · 1 GiB 流式诊断（258 MiB/s / 32 MiB 内存） · Win32 Job 进程树回收 · 八态原子事务与崩溃恢复
+  <sub><strong>仅适用 Windows 上的 Antigravity App / <code>agy</code> CLI</strong>（受管集成至 <code>~\.gemini\config</code>）</sub><br/>
+  零全局宿主污染 · 常驻规则仅 410 B（159 tok） · 1 GiB 流式诊断 &amp; schema 3 gzip（-98%+） · 环境变量凭据精准脱敏 · 八态原子事务与崩溃恢复
 </p>
 
 <p>
+  <a href="#-20-秒快速预览">🎬 20秒演示</a> ·
   <a href="#-为什么选择-agy-win-opt">✨ 核心优势</a> ·
   <a href="#-实测数据与消融亮点">📊 实测与消融</a> ·
-  <a href="#-智能体一键安装提示词">🤖 一键安装提示词</a> ·
+  <a href="#-antigravity-一键安装提示词">🤖 一键提示词</a> ·
   <a href="#-手动快速安装与宿主运维">⚡ 快速安装</a> ·
   <a href="#-跨项目常用命令">🧪 常用命令</a> ·
   <a href="#-双根架构与八态事务引擎">🏗️ 架构概览</a> ·
@@ -30,9 +34,27 @@
 
 ---
 
+## 🎬 20 秒快速预览
+
+<div align="center">
+
+<a href="https://yearsadrift.github.io/agy-win-opt/#demo">
+  <img src="docs/assets/demo.gif" alt="agy-win-opt v0.3.1 20-second Showcase" width="96%" />
+</a>
+
+<p>
+  <sub>🎬 <strong>5 幕完整演示</strong>：仅适用 Antigravity (AGY) · 410 B 规则根治 <code>rg</code> 挂起 · 1 GiB 流式诊断与 schema 3 gzip 压缩 · <code>--sensitive</code> 环境变量脱敏与 v0.3.1 路径/Git/补丁只读核验 · 双根隔离八态原子事务</sub><br/>
+  <a href="https://yearsadrift.github.io/agy-win-opt/#demo">▶️ 在交互展示页观看 720p 高清原片（支持 5 章节跳转）</a> ·
+  <a href="docs/assets/demo.mp4">📥 查看/下载 MP4 原片</a>
+</p>
+
+</div>
+
+---
+
 ## ✨ 为什么选择 `agy-win-opt`？
 
-在 Windows 上运行 AI 编程智能体（Antigravity / Codex / Claude Code 等）时，常见四大工程痛点：
+在 Windows 上运行 **Antigravity（AGY App / `agy` CLI）** 时，常见四大工程痛点：
 
 1. **命令挂起与进程泄漏**：Windows 无头环境中省略 `rg` 路径导致等待挂起，或超时后子进程/孙进程继续持有管道句柄拖死会话。
 2. **编码与路径地雷**：CP936/GBK、UTF-8 BOM、CRLF 边界、方括号路径（`[1].txt`）与 PowerShell 对象管道破坏原始字节和结构化 JSON 输出。
@@ -45,7 +67,7 @@
 | --- | --- |
 | **极简常驻规则** (`antigravity/rules/agy-windows.md`) | 仅 **410 字节**（静态估 `159 tok`，实测首轮增量 `+300 tok/轮`），精准覆盖 `-LiteralPath`、`rg` 显式路径、保留编码换行、补读不重跑，无废话。 |
 | **按需专项技能** (`antigravity/skills/agy-windows/`) | 仅在触发或手动调用 `/agy-windows` 时加载，配套 6 份按问题分流的参考卡片（编码 / 原生执行 / 诊断 / 结构化数据 / Git-NTFS / WSL）。 |
-| **高护栏执行器** (`agywin.py`) | 纯 Python 3.14 标准库（`-I -B -S -X utf8`）：支持 `inspect` / `read` / `run` / `show` / `doctor`；双流隔离、流式诊断预览、项目身份绑定与防漂移补读。 |
+| **高护栏执行器** (`agywin.py`) | 纯 Python 3.14 标准库（`-I -B -S -X utf8`）：支持 `inspect`（含 `--path-info`）/ `read` / `run`（含 `--sensitive`/`--redact-strict`/`--pipeline-json`）/ `show`（含 `--diagnostics`/`--around-error`/`--safe`）/ `runs`（`list`/`gc`）/ `git-status` / `patch --check` / `verify-change` / `doctor`；schema 3 分块 gzip 压缩存证（-98%+）并兼读 schema 2。 |
 | **Win32 进程树护栏** | 原生 `_winapi` + `ctypes` + `STARTUPINFOEX`（`JOB_LIST` / `HANDLE_LIST`），创建即入 Job Object；`--timeout` / `--idle` 触发时连同孙进程彻底终止并报告 `terminationConfirmed`。 |
 | **八态原子事务引擎** (`management/*.ps1`) | 双根隔离部署（`%LOCALAPPDATA%\AgyWin` + `~\.gemini\config`），Windows 命名互斥量 + 同目录暂存 + 128 位 NTFS `FileId` / 卷序列号 / DACL / SHA-256 校验，支持崩溃后 `Rollback -Recover`。 |
 | **零全局污染边界** | **不修改**系统 ACP=936、全局 PATH/环境变量、PowerShell `$PROFILE`、`.gitconfig` 或注册表；不装 Hook、插件或常驻服务。人类交互 UTF-8 仅提供独立按需脚本 [HumanUtf8.ps1](management/HumanUtf8.ps1)。 |
@@ -63,7 +85,7 @@
 | **32 MiB 变体日志** (`varied`, 加固后) | **58.87 MiB/s** / **47.74 MiB/s** | **25.3 MiB** / **32.5 MiB** | **99.98%** | 逐行变动任务 ID 依然保真 |
 | **20.97 MiB 超大日志** (>16 MiB 对比) | `1.73s` 流式完成，输出 `2,431 B` | 有界流式处理 | **99.9884%** | 旧版 `agy-distill.exe` 在 >16 MiB 触发旁路（0% 压缩） |
 | **30s 孙进程超时清理** (`--timeout 2`) | 准时返回退出码 `124` | — | — | `terminationConfirmed=true`，孙进程确认死亡 |
-| **早期离线验收矩阵** (`tests/suite.py`) | `221.65s` 独立复跑 | — | — | **156 / 156 通过**（0 fail / 0 error / 0 skip），Ruff & mypy 全绿 |
+| **最新离线验收矩阵** (`v0.3.1`, `tests/suite.py`) | `689.82s` 独立复跑 | — | — | **318 / 318 通过**（0 fail / 0 error / 0 skip），Ruff、mypy（27 模块）与 `stage4_verify`（8/8）全绿 |
 
 ### 2. 真实 `agy 1.6.5` 50 次配对消融（vs 裸基线 & 旧版 `agy-cli-opt v0.2.6`）
 
@@ -79,9 +101,9 @@
 
 ---
 
-## 🤖 智能体一键安装提示词
+## 🤖 Antigravity 一键安装提示词
 
-直接把下面这段提示词复制给你的 AI 智能体（Antigravity / Codex / Claude Code / Cursor 等），它会自动完成环境预检、本机路径核对、只读计划审查与原子部署：
+直接把下面这段提示词复制给你的 **Antigravity（AGY App / CLI）**，它会自动完成环境预检、本机路径核对、只读计划审查与原子部署：
 
 > 💡 需要 **English 版 / 沙箱先试版 / 升级回滚卸载版**？查看 [docs/AGENT_INSTALL_PROMPT.md](docs/AGENT_INSTALL_PROMPT.md) 或打开 [交互式展示页](https://yearsadrift.github.io/agy-win-opt/) 一键复制。
 
@@ -181,18 +203,26 @@ $aw      = @('-I', '-B', '-S', '-X', 'utf8', $entry, '--workspace', (Get-Locatio
 & $py @aw inspect -- '.\输入[1].txt'
 & $py @aw read --encoding utf-8 --lines 1:40 .\README.md
 
-# 3. 诊断模式运行单次长日志命令（首错抽取 + 原始双流落盘，不重跑副作用）
+# 3. 诊断模式运行单次长日志命令（首错抽取 + schema 3 gzip 双流落盘，不重跑副作用）
 $json = & $py @aw run --mode diagnostic --timeout 120 -- python build.py
 $r    = $json | ConvertFrom-Json
-& $py @aw show $r.id --meta
-& $py @aw show $r.id --stderr --errors
-& $py @aw show $r.id --encoding utf-8 --tail 30
+# 先看首次 JSON 的 views / rootCause，信息不足且有存证时再按需补读：
+& $py @aw show $r.id --diagnostics
+& $py @aw show $r.id --stderr --around-error 1 --context 6 --safe
 
 # 4. 结构化数据严格透传（误选诊断模式会直接报错保护数据）
 & $py @aw run --mode raw --data json --no-store -- jq '.version' .\config\defaults.json
 
-# 5. 含凭据的敏感命令：禁存盘且隐藏输出正文
+# 5. 含凭据的敏感命令：禁存盘 + 脱敏首错（--sensitive）或严格隐藏正文（--redact-strict）
+& $py @aw run --mode diagnostic --sensitive -- python deploy.py
 & $py @aw run --mode diagnostic --redact-strict -- your-secret-cmd
+
+# 6. v0.3.1 只读变更与路径安全检查 + 项目级过期存证 GC 预演
+& $py @aw inspect --path-info -- '.\输入[1].txt'
+& $py @aw git-status
+& $py @aw patch --check .\fix.patch
+& $py @aw verify-change --head
+& $py @aw runs gc
 ```
 
 > 源码运行默认写 `.work\runs`，安装后默认写 `%LOCALAPPDATA%\AgyWin\runs`（单区上限 512 条 / 1 GiB / 24h）。`--workspace` 绑定项目规范路径、卷和目录文件 ID，跨项目补读会被强制拒绝（rc `125`），而同一项目升级版本后仍可无缝补读历史日志。并发时使用 `--run-id <唯一ID>`，`latest` 仅限无并发场景。详细契约见 [执行契约](docs/execution.md)。

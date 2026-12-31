@@ -1,6 +1,8 @@
-# 🤖 智能体一键安装与运维提示词
+# 🤖 Antigravity（AGY）一键安装与运维提示词
 
-将下方对应场景的提示词直接发送给你的 AI 编程智能体（Antigravity / Codex / Claude Code / Cursor 等），即可自动完成 Windows 环境预检、只读计划审查、原子部署与全量校验。
+> **适用范围**：本项目专用于 **Windows 上的 Google Antigravity（AGY App / `agy` CLI）**，受管规则与按需技能仅集成至 `~\.gemini\config\{rules\agy-windows.md, skills\agy-windows\}`，不适用于其他非 AGY 智能体。
+
+将下方对应场景的提示词直接发送给你的 **Antigravity（AGY）**，即可自动完成 Windows 环境预检、只读计划审查、原子部署与全量校验。
 
 > 🌐 也可以在 [交互式展示页](https://yearsadrift.github.io/agy-win-opt/) 一键切换版本并复制。
 

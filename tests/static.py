@@ -35,8 +35,18 @@ def main():
     counts: Counter[str] = Counter()
     ids = []
     handoff = None
+    assets = ROOT / "docs/assets"
     for p in members(ROOT):
         raw = p.read_bytes()
+        if p.parent == assets and p.suffix in (".mp4", ".gif"):
+            if len(raw) > 4 << 20:
+                raise ValueError("展示媒体文件超过 4 MiB " + str(p))
+            if p.suffix == ".mp4" and raw[4:8] != b"ftyp":
+                raise ValueError("MP4 魔数无效 " + str(p))
+            if p.suffix == ".gif" and not raw.startswith((b"GIF87a", b"GIF89a")):
+                raise ValueError("GIF 魔数无效 " + str(p))
+            counts[p.suffix] += 1
+            continue
         text = raw.decode("utf-8")
         if text.startswith("\ufeff") or "\r" in text or not text.endswith("\n"):
             raise ValueError("文本必须 UTF-8 无 BOM，使用 LF 和末尾换行 " + str(p))

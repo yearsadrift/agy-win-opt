@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>agy-win-opt · Windows Antigravity 极简规则与高护栏诊断执行器</title>
-  <meta name="description" content="面向 Windows 的 Antigravity 极简规则（410 B）、按需技能与纯 Python 3.14 标准库诊断执行器：零全局污染、1 GiB 流式诊断、Win32 Job 进程树回收、八态原子事务与崩溃恢复。" />
+  <title>agy-win-opt · 专用于 Antigravity（AGY）的 Windows 极简规则与高护栏诊断执行器</title>
+  <meta name="description" content="专用于 Google Antigravity（AGY App / CLI）的 Windows 极简规则（410 B）、按需技能与纯 Python 3.14 标准库诊断执行器：零全局污染、1 GiB 流式诊断、schema 3 gzip 压缩、环境变量脱敏、Win32 Job 进程树回收与八态原子事务。" />
   <style>
     :root {
-      --bg: #070b14;
-      --bg-elev: #0d1526;
-      --card: rgba(15, 23, 42, 0.82);
+      --bg: #060a13;
+      --bg-elev: #0c1425;
+      --card: rgba(14, 22, 40, 0.84);
       --card-solid: #0f172a;
       --border: rgba(148, 163, 184, 0.16);
-      --border-strong: rgba(56, 189, 248, 0.38);
+      --border-strong: rgba(56, 189, 248, 0.44);
       --text: #f1f5f9;
       --muted: #94a3b8;
       --dim: #64748b;
@@ -24,7 +24,7 @@
       --mono: 'Cascadia Code', 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
       --sans: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
       --radius: 16px;
-      --shadow: 0 20px 50px rgba(2, 6, 23, 0.55);
+      --shadow: 0 22px 54px rgba(2, 6, 23, 0.6);
     }
 
     * { box-sizing: border-box; }
@@ -34,9 +34,9 @@
       font-family: var(--sans);
       color: var(--text);
       background:
-        radial-gradient(circle at 12% 8%, rgba(56, 189, 248, 0.13), transparent 36%),
-        radial-gradient(circle at 88% 18%, rgba(16, 185, 129, 0.11), transparent 34%),
-        radial-gradient(circle at 50% 85%, rgba(99, 102, 241, 0.09), transparent 45%),
+        radial-gradient(circle at 10% 6%, rgba(56, 189, 248, 0.15), transparent 36%),
+        radial-gradient(circle at 88% 16%, rgba(16, 185, 129, 0.13), transparent 34%),
+        radial-gradient(circle at 50% 82%, rgba(99, 102, 241, 0.11), transparent 46%),
         var(--bg);
       line-height: 1.65;
       -webkit-font-smoothing: antialiased;
@@ -44,9 +44,18 @@
 
     a { color: var(--cyan); text-decoration: none; }
     a:hover { text-decoration: underline; }
+    code {
+      font-family: var(--mono);
+      font-size: 0.9em;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: rgba(30, 41, 59, 0.72);
+      color: #bae6fd;
+    }
+    pre code { padding: 0; background: none; color: inherit; }
 
     .container {
-      width: min(1140px, 92vw);
+      width: min(1160px, 92vw);
       margin: 0 auto;
     }
 
@@ -55,8 +64,8 @@
       position: sticky;
       top: 0;
       z-index: 50;
-      backdrop-filter: blur(14px);
-      background: rgba(7, 11, 20, 0.78);
+      backdrop-filter: blur(16px);
+      background: rgba(6, 10, 19, 0.82);
       border-bottom: 1px solid var(--border);
     }
     .nav {
@@ -64,7 +73,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      padding: 14px 0;
+      padding: 13px 0;
     }
     .brand {
       display: flex;
@@ -81,21 +90,34 @@
       height: 10px;
       border-radius: 999px;
       background: linear-gradient(135deg, var(--cyan), var(--emerald));
-      box-shadow: 0 0 12px rgba(56, 189, 248, 0.7);
+      box-shadow: 0 0 12px rgba(56, 189, 248, 0.75);
+      animation: pulseGlow 2.4s ease-in-out infinite;
+    }
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 12px rgba(56, 189, 248, 0.75); opacity: 1; }
+      50% { box-shadow: 0 0 4px rgba(52, 211, 153, 0.45); opacity: 0.7; }
     }
     .brand-ver {
       font-size: 11px;
       padding: 2px 8px;
       border-radius: 999px;
       background: rgba(129, 140, 248, 0.16);
-      border: 1px solid rgba(129, 140, 248, 0.35);
+      border: 1px solid rgba(129, 140, 248, 0.4);
       color: #c7d2fe;
+    }
+    .brand-only {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.15);
+      border: 1px solid rgba(52, 211, 153, 0.42);
+      color: #6ee7b7;
     }
     .nav-links {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 20px;
+      gap: 18px;
       font-size: 14px;
     }
     .nav-links a { color: var(--muted); transition: color .18s; }
@@ -103,15 +125,22 @@
     .nav-cta {
       padding: 7px 14px;
       border-radius: 10px;
-      background: linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(52, 211, 153, 0.18));
-      border: 1px solid rgba(56, 189, 248, 0.4);
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(52, 211, 153, 0.2));
+      border: 1px solid rgba(56, 189, 248, 0.45);
       color: #e0f2fe !important;
       font-weight: 600;
     }
 
     /* Hero */
     .hero {
-      padding: 64px 0 40px;
+      padding: 58px 0 32px;
+    }
+    .eyebrow-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 18px;
     }
     .eyebrow {
       display: inline-flex;
@@ -119,12 +148,11 @@
       gap: 8px;
       padding: 6px 14px;
       border-radius: 999px;
-      background: rgba(15, 23, 42, 0.9);
-      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(56, 189, 248, 0.38);
       font-family: var(--mono);
       font-size: 12px;
       color: #bae6fd;
-      margin-bottom: 18px;
     }
     .eyebrow span {
       width: 7px;
@@ -132,27 +160,39 @@
       border-radius: 50%;
       background: var(--emerald);
     }
+    .scope-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 13px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(52, 211, 153, 0.42);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #6ee7b7;
+    }
     h1 {
       margin: 0 0 14px;
-      font-size: clamp(32px, 5vw, 52px);
-      line-height: 1.15;
+      font-size: clamp(30px, 4.6vw, 50px);
+      line-height: 1.16;
       letter-spacing: -0.02em;
-      background: linear-gradient(95deg, #f8fafc 15%, #7dd3fc 60%, #6ee7b7 100%);
+      background: linear-gradient(95deg, #f8fafc 12%, #7dd3fc 58%, #6ee7b7 100%);
       -webkit-background-clip: text;
       background-clip: text;
       color: transparent;
     }
     .hero-sub {
-      max-width: 760px;
-      margin: 0 0 28px;
-      font-size: 17px;
+      max-width: 820px;
+      margin: 0 0 26px;
+      font-size: 16.5px;
       color: var(--muted);
     }
     .hero-actions {
       display: flex;
       flex-wrap: wrap;
       gap: 12px;
-      margin-bottom: 36px;
+      margin-bottom: 34px;
     }
     .btn {
       display: inline-flex;
@@ -164,16 +204,17 @@
       font-size: 14.5px;
       cursor: pointer;
       border: 1px solid transparent;
-      transition: transform .15s, border-color .15s, background .15s;
+      transition: transform .16s, border-color .16s, background .16s, box-shadow .16s;
     }
     .btn:hover { transform: translateY(-1px); text-decoration: none; }
+    .btn svg { width: 17px; height: 17px; flex-shrink: 0; }
     .btn-primary {
       background: linear-gradient(135deg, #0ea5e9, #10b981);
       color: #03111f;
-      box-shadow: 0 8px 24px rgba(14, 165, 233, 0.28);
+      box-shadow: 0 10px 26px rgba(14, 165, 233, 0.3);
     }
     .btn-secondary {
-      background: rgba(15, 23, 42, 0.85);
+      background: rgba(15, 23, 42, 0.88);
       border-color: var(--border);
       color: var(--text);
     }
@@ -182,20 +223,35 @@
     /* KPI Strip */
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
       gap: 14px;
     }
     .kpi {
+      position: relative;
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 18px 20px;
       box-shadow: var(--shadow);
+      overflow: hidden;
+      transition: border-color .2s, transform .2s;
+    }
+    .kpi:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-2px);
+    }
+    .kpi::before {
+      content: '';
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.55), transparent);
+      opacity: 0.7;
     }
     .kpi-label {
-      font-size: 12px;
+      font-size: 11.5px;
       text-transform: uppercase;
-      letter-spacing: 0.06em;
+      letter-spacing: 0.07em;
       color: var(--dim);
       font-family: var(--mono);
     }
@@ -212,19 +268,141 @@
     .kpi-value.amber { color: var(--amber); }
     .kpi-desc { font-size: 12.5px; color: var(--muted); }
 
+    /* Video Theater */
+    .theater-shell {
+      position: relative;
+      padding: 2px;
+      border-radius: 20px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.5), rgba(129, 140, 248, 0.28), rgba(52, 211, 153, 0.48));
+      box-shadow: 0 28px 70px rgba(2, 6, 23, 0.75);
+    }
+    .theater-inner {
+      background: #070d19;
+      border-radius: 18px;
+      overflow: hidden;
+    }
+    .theater-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 12px 18px;
+      background: rgba(15, 23, 42, 0.96);
+      border-bottom: 1px solid rgba(51, 65, 85, 0.72);
+    }
+    .theater-dots {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .dot-r, .dot-y, .dot-g { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .dot-r { background: #f43f5e; }
+    .dot-y { background: #f59e0b; }
+    .dot-g { background: #10b981; }
+    .theater-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .mini-btn {
+      padding: 5px 11px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      background: rgba(15, 23, 42, 0.85);
+      color: #cbd5e1;
+      font-family: var(--mono);
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color .15s, color .15s, background .15s;
+    }
+    .mini-btn:hover { border-color: var(--cyan); color: #e0f2fe; text-decoration: none; }
+    .video-stage {
+      position: relative;
+      background: #050912;
+      aspect-ratio: 16 / 9;
+      width: 100%;
+    }
+    .video-stage video {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: contain;
+    }
+    .chapter-rail {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 10px;
+      padding: 14px 16px 16px;
+      background: rgba(11, 18, 34, 0.96);
+      border-top: 1px solid rgba(51, 65, 85, 0.65);
+    }
+    .chapter-btn {
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.72);
+      color: var(--muted);
+      cursor: pointer;
+      font-family: var(--sans);
+      transition: all .18s;
+    }
+    .chapter-btn:hover { border-color: rgba(56, 189, 248, 0.45); color: var(--text); }
+    .chapter-btn.active {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(52, 211, 153, 0.12));
+      border-color: var(--cyan);
+      color: var(--text);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+    }
+    .chapter-time {
+      display: block;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--cyan);
+      margin-bottom: 2px;
+    }
+    .chapter-title {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.35;
+    }
+
     /* Sections */
-    section { padding: 48px 0; }
+    section { padding: 46px 0; }
     .section-head {
       display: flex;
       align-items: flex-end;
       justify-content: space-between;
       gap: 16px;
       flex-wrap: wrap;
-      margin-bottom: 24px;
+      margin-bottom: 22px;
     }
+    .section-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .section-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.36);
+      color: var(--cyan);
+      flex-shrink: 0;
+    }
+    .section-icon svg { width: 18px; height: 18px; }
     .section-head h2 {
       margin: 0;
-      font-size: 26px;
+      font-size: 25px;
       letter-spacing: -0.01em;
     }
     .section-head p {
@@ -243,22 +421,32 @@
     }
     .grid-3 {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
       gap: 16px;
+    }
+    .feat {
+      transition: border-color .2s, transform .2s;
+    }
+    .feat:hover {
+      border-color: var(--border-strong);
+      transform: translateY(-2px);
     }
     .feat-icon {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 38px;
-      height: 38px;
-      border-radius: 10px;
+      width: 40px;
+      height: 40px;
+      border-radius: 11px;
       background: rgba(56, 189, 248, 0.12);
-      border: 1px solid rgba(56, 189, 248, 0.3);
-      font-family: var(--mono);
-      font-size: 15px;
-      margin-bottom: 12px;
+      border: 1px solid rgba(56, 189, 248, 0.34);
+      color: var(--cyan);
+      margin-bottom: 14px;
     }
+    .feat-icon.emerald { background: rgba(16, 185, 129, 0.12); border-color: rgba(52, 211, 153, 0.35); color: var(--emerald); }
+    .feat-icon.indigo { background: rgba(129, 140, 248, 0.14); border-color: rgba(129, 140, 248, 0.38); color: var(--indigo); }
+    .feat-icon.amber { background: rgba(251, 191, 36, 0.12); border-color: rgba(251, 191, 36, 0.36); color: var(--amber); }
+    .feat-icon svg { width: 20px; height: 20px; }
     .feat h3 { margin: 0 0 8px; font-size: 17px; }
     .feat p { margin: 0; color: var(--muted); font-size: 14px; }
 
@@ -273,7 +461,7 @@
       padding: 8px 14px;
       border-radius: 10px;
       border: 1px solid var(--border);
-      background: rgba(15, 23, 42, 0.7);
+      background: rgba(15, 23, 42, 0.72);
       color: var(--muted);
       font-size: 13.5px;
       font-weight: 600;
@@ -283,15 +471,15 @@
     }
     .tab-btn:hover { color: var(--text); border-color: rgba(148, 163, 184, 0.35); }
     .tab-btn.active {
-      background: rgba(56, 189, 248, 0.16);
-      border-color: rgba(56, 189, 248, 0.55);
+      background: rgba(56, 189, 248, 0.18);
+      border-color: rgba(56, 189, 248, 0.58);
       color: #e0f2fe;
     }
 
     /* Code Block */
     .code-wrap {
       position: relative;
-      background: #060a12;
+      background: #050912;
       border: 1px solid rgba(51, 65, 85, 0.8);
       border-radius: 12px;
       overflow: hidden;
@@ -301,8 +489,8 @@
       align-items: center;
       justify-content: space-between;
       padding: 10px 14px;
-      background: rgba(15, 23, 42, 0.9);
-      border-bottom: 1px solid rgba(51, 65, 85, 0.7);
+      background: rgba(15, 23, 42, 0.92);
+      border-bottom: 1px solid rgba(51, 65, 85, 0.72);
       font-family: var(--mono);
       font-size: 12px;
       color: var(--muted);
@@ -331,7 +519,7 @@
       overflow-x: auto;
       font-family: var(--mono);
       font-size: 13px;
-      line-height: 1.6;
+      line-height: 1.62;
       color: #dbeafe;
       white-space: pre-wrap;
       word-break: break-word;
@@ -358,7 +546,7 @@
       text-transform: uppercase;
       letter-spacing: 0.04em;
     }
-    tr.highlight td { background: rgba(56, 189, 248, 0.07); }
+    tr.highlight td { background: rgba(56, 189, 248, 0.08); }
     .pill {
       display: inline-block;
       padding: 2px 9px;
@@ -374,7 +562,7 @@
 
     .bar-row {
       display: grid;
-      grid-template-columns: 165px 1fr 92px;
+      grid-template-columns: 175px 1fr 94px;
       gap: 12px;
       align-items: center;
       margin: 11px 0;
@@ -438,17 +626,16 @@
       gap: 18px;
       padding: 18px;
       border-radius: 12px;
-      background: #060a12;
+      background: #050912;
       border: 1px solid rgba(51, 65, 85, 0.8);
     }
     .state-detail h3 { margin: 0 0 6px; font-family: var(--mono); font-size: 18px; }
     .state-detail p { margin: 0 0 10px; color: var(--muted); font-size: 14px; }
-    .state-meta { font-family: var(--mono); font-size: 12.5px; color: #bae6fd; }
 
     /* Docs Grid */
     .doc-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
       gap: 12px;
     }
     .doc-link {
@@ -480,9 +667,17 @@
       gap: 12px;
     }
 
+    @media (max-width: 900px) {
+      .chapter-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     @media (max-width: 760px) {
       .state-detail { grid-template-columns: 1fr; }
-      .bar-row { grid-template-columns: 120px 1fr 78px; }
+      .bar-row { grid-template-columns: 125px 1fr 78px; }
+      .chapter-rail { grid-template-columns: 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      .brand-dot, .btn, .kpi, .feat, .doc-link { animation: none; transition: none; }
     }
   </style>
 </head>
@@ -493,8 +688,10 @@
         <span class="brand-dot"></span>
         <span>agy-win-opt</span>
         <span class="brand-ver">v0.3.1</span>
+        <span class="brand-only">AGY ONLY</span>
       </a>
-      <nav class="nav-links">
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#demo">20秒演示</a>
         <a href="#features">核心护栏</a>
         <a href="#prompt">一键提示词</a>
         <a href="#benchmarks">实测消融</a>
@@ -508,37 +705,106 @@
   <main id="top" class="container">
     <!-- Hero -->
     <section class="hero">
-      <div class="eyebrow"><span></span> WINDOWS AGENT RUNTIME · PURE CPYTHON 3.14 STDLIB · ZERO GLOBAL POLLUTION</div>
-      <h1>面向 Windows 的极简 Agent 规则与高护栏诊断执行器</h1>
+      <div class="eyebrow-row">
+        <div class="eyebrow"><span></span> FOR ANTIGRAVITY (AGY) ON WINDOWS · PURE CPYTHON 3.14 STDLIB · ZERO POLLUTION</div>
+        <div class="scope-badge">仅适用 Windows 上的 Antigravity（App / agy CLI）</div>
+      </div>
+      <h1>专用于 Antigravity（AGY）的 Windows 极简规则与高护栏诊断执行器</h1>
       <p class="hero-sub">
-        <code>agy-win-opt</code>（<code>agywin</code>）以 <strong>410 B 常驻规则</strong>、<strong>按需专题技能</strong>与<strong>零依赖 Python 3.14 执行器</strong>，解决 Windows 下 <code>rg</code> 挂起、编码损坏、1 GiB 超大日志截断、孙进程泄漏与宿主配置漂移难题——全程零修改系统 ACP、PATH、<code>$PROFILE</code> 与 <code>.gitconfig</code>。
+        <code>agy-win-opt</code>（<code>agywin</code>）面向 Windows 下的 <strong>Google Antigravity（App 与 <code>agy</code> CLI）</strong>，以 <strong>410 B 常驻规则</strong>、<strong>按需 6 卡专题技能</strong>与<strong>零依赖 Python 3.14 执行器</strong>，彻底解决 <code>rg</code> 挂起、编码损坏、1 GiB 超大日志截断、环境变量凭据泄露、孙进程泄漏与宿主配置漂移——受管集成严格限定于 <code>~\.gemini\config</code>，全程零修改系统 ACP、PATH、<code>$PROFILE</code> 与 <code>.gitconfig</code>。
       </p>
       <div class="hero-actions">
-        <a class="btn btn-primary" href="#prompt">🤖 复制智能体一键安装提示词</a>
-        <a class="btn btn-secondary" href="#benchmarks">📊 查看 50 次消融与 1 GiB 基准</a>
-        <a class="btn btn-secondary" href="https://github.com/yearsadrift/agy-win-opt" target="_blank" rel="noopener">GitHub 源码</a>
+        <a class="btn btn-primary" href="#demo">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+          观看 20 秒短视频演示
+        </a>
+        <a class="btn btn-secondary" href="#prompt">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          复制 Antigravity 一键安装提示词
+        </a>
+        <a class="btn btn-secondary" href="#benchmarks">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 16v-5"/><path d="M12 16V8"/><path d="M17 16v-9"/></svg>
+          查看消融与 1 GiB 基准
+        </a>
       </div>
 
       <div class="kpi-grid">
         <div class="kpi">
-          <div class="kpi-label">Resident Tax</div>
-          <div class="kpi-value cyan">+300 tok</div>
-          <div class="kpi-desc">410 B 规则；较 v0.2.6 直降 64%–74%</div>
+          <div class="kpi-label">Resident Rule</div>
+          <div class="kpi-value cyan">410 B</div>
+          <div class="kpi-desc">实测 +300 tok · 较 v0.2.6 直降 64%–74%</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">1 GiB Streaming</div>
+          <div class="kpi-label">1 GiB + schema 3</div>
           <div class="kpi-value emerald">258.7 MiB/s</div>
-          <div class="kpi-desc">峰值内存 32 MiB · 压缩率 99.9999%</div>
+          <div class="kpi-desc">32 MiB 有界内存 · gzip 落盘缩减 98%+</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">Offline Matrix</div>
           <div class="kpi-value indigo">318 / 318</div>
-          <div class="kpi-desc">含 os._exit 崩溃恢复与双根隔离验证</div>
+          <div class="kpi-desc">含 os._exit 崩溃恢复与真实 Junction 回归</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">Global Mutations</div>
           <div class="kpi-value amber">0</div>
-          <div class="kpi-desc">不改 ACP / PATH / $PROFILE / 注册表</div>
+          <div class="kpi-desc">不改 ACP / PATH / $PROFILE / .gitconfig</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 20s Video Showcase -->
+    <section id="demo" style="padding-top: 12px;">
+      <div class="section-head">
+        <div>
+          <div class="section-title-row">
+            <span class="section-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            </span>
+            <h2>20 秒产品演示短视频</h2>
+          </div>
+          <p>一镜看懂 <code>agy-win-opt v0.3.1</code> 五大核心能力，点击下方章节按钮可直接定位播放。</p>
+        </div>
+      </div>
+      <div class="theater-shell">
+        <div class="theater-inner">
+          <div class="theater-bar">
+            <div class="theater-dots">
+              <span class="dot-r"></span><span class="dot-y"></span><span class="dot-g"></span>
+              <span style="margin-left:8px;">agy-win-opt v0.3.1 · Antigravity Windows Showcase (720p · 30fps)</span>
+            </div>
+            <div class="theater-actions">
+              <button class="mini-btn" id="togglePlayBtn" type="button">暂停</button>
+              <button class="mini-btn" id="restartBtn" type="button">重播</button>
+              <a class="mini-btn" href="assets/demo.mp4" download="agy-win-opt-v0.3.1-demo.mp4">下载 MP4</a>
+            </div>
+          </div>
+          <div class="video-stage">
+            <video id="demoVideo" src="assets/demo.mp4" autoplay loop muted playsinline controls preload="metadata">
+              你的浏览器不支持 HTML5 视频，请直接查看 <a href="assets/demo.mp4">demo.mp4</a> 或 <a href="assets/demo.gif">demo.gif</a>。
+            </video>
+          </div>
+          <div class="chapter-rail" id="chapterRail" role="tablist" aria-label="演示视频章节">
+            <button class="chapter-btn active" type="button" data-seek="0">
+              <span class="chapter-time">00:00</span>
+              <span class="chapter-title">AGY 专属概览</span>
+            </button>
+            <button class="chapter-btn" type="button" data-seek="4">
+              <span class="chapter-time">00:04</span>
+              <span class="chapter-title">410 B 规则防挂起</span>
+            </button>
+            <button class="chapter-btn" type="button" data-seek="8">
+              <span class="chapter-time">00:08</span>
+              <span class="chapter-title">1 GiB 诊断 &amp; gzip</span>
+            </button>
+            <button class="chapter-btn" type="button" data-seek="12">
+              <span class="chapter-time">00:12</span>
+              <span class="chapter-title">凭据脱敏 &amp; 只读核验</span>
+            </button>
+            <button class="chapter-btn" type="button" data-seek="16">
+              <span class="chapter-time">00:16</span>
+              <span class="chapter-title">双根八态原子事务</span>
+            </button>
+          </div>
         </div>
       </div>
     </section>
@@ -547,40 +813,57 @@
     <section id="features">
       <div class="section-head">
         <div>
-          <h2>✨ 六大核心工程护栏</h2>
-          <p>每一条规则、每一个子命令和每一次写入都有可验证的边界与离线测试兜底。</p>
+          <div class="section-title-row">
+            <span class="section-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            </span>
+            <h2>六大核心工程护栏</h2>
+          </div>
+          <p>专为 Antigravity 在 Windows 下的高频故障而建，每一条边界都有离线回归测试与实测消融兜底。</p>
         </div>
       </div>
       <div class="grid-3">
         <article class="card feat">
-          <div class="feat-icon">⚡</div>
+          <div class="feat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          </div>
           <h3>410 B 极简常驻 + 按需 6 卡技能</h3>
-          <p>常驻规则仅 ~159 est. tokens，消除无路径 <code>rg</code> 挂起（<code>0/2 → 2/2</code>）与方括号路径坑；深入编码、WSL、Git-NTFS 与诊断时再按需展开 <code>/agy-windows</code>。</p>
+          <p>冻结现行 410 B 常驻规则（159 tok），根治无路径 <code>rg</code> 挂起（<code>0/2 → 2/2</code>）；在强推理模型下专项自动展开 <code>agy-windows</code> 技能 <strong>30/30（100%）</strong>，Control 误读 <strong>0/6</strong>。</p>
         </article>
         <article class="card feat">
-          <div class="feat-icon">🌊</div>
-          <h3>1 GiB 流式诊断与防重跑补读</h3>
-          <p>超过 16 MiB 永不旁路：分块扫描首错与近期错误，保留 6 语言根因，原始双流按项目身份落盘（<code>%LOCALAPPDATA%\AgyWin\runs</code>），用 <code>show</code> 补读零副作用。</p>
+          <div class="feat-icon emerald" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </div>
+          <h3>1 GiB 流式诊断与 schema 3 gzip 存证</h3>
+          <p>分块无损 gzip 存证将 1.2 MB 原始日志压至 12 KB（-98.98%）并配套 16 B 稀疏索引，双层 SHA-256 核验不绕过；<code>show --diagnostics</code> / <code>--around-error</code> 按需补读零副作用，支持项目级 <code>runs gc</code>。</p>
         </article>
         <article class="card feat">
-          <div class="feat-icon">🛡️</div>
-          <h3>Win32 Job Object 进程树回收</h3>
-          <p>通过 <code>STARTUPINFOEX</code> 的 <code>JOB_LIST</code> 与 <code>HANDLE_LIST</code> 创建即入 Job，超时或静默触发时连同持管道的孙进程一并终止并回报 <code>terminationConfirmed</code>。</p>
+          <div class="feat-icon amber" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          </div>
+          <h3>环境变量凭据精准脱敏 &amp; Win32 Job 回收</h3>
+          <p><code>--mode diagnostic --sensitive</code> 禁写运行区并精准遮盖 <code>DB_PASSWORD=</code>、<code>API_TOKEN=</code>、Bearer 与跨窗 PEM，<code>--redact-strict</code> 严格隐藏全流；Win32 Job Object 确保超时后孙进程彻底回收。</p>
         </article>
         <article class="card feat">
-          <div class="feat-icon">🧬</div>
-          <h3>字节级双流与编码保真</h3>
-          <p><code>inspect</code> / <code>read</code> 精确识别 BOM、UTF-8/GBK/GB18030/UTF-16/32 与换行；<code>--mode raw --data json</code> 严格守护结构化输出不被日志摘要污染。</p>
+          <div class="feat-icon indigo" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          </div>
+          <h3>v0.3.1 只读路径、Git 与补丁核验套件</h3>
+          <p>新增 <code>inspect --path-info</code>（MAX_PATH/重解析点/ADS/FileId）、<code>git-status</code>（NUL 分隔中文安全、防配置注入）、<code>patch --check</code> 与 <code>verify-change --head</code>（大小写唯一匹配、BOM/换行/语法核验）。</p>
         </article>
         <article class="card feat">
-          <div class="feat-icon">🔐</div>
-          <h3>八态原子事务与 128-bit FileId</h3>
-          <p>双根隔离发布，Windows 命名互斥量 + 同目录暂存 + 卷序列号 / 128 位 FileId / DACL / SHA-256 校验，任意阶段硬退出均可通过 <code>Rollback -Recover</code> 恢复。</p>
+          <div class="feat-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </div>
+          <h3>八态原子事务与 128-bit NTFS FileId</h3>
+          <p>双根隔离发布 + 跨机器 18 项工具 SHA-256 绑定 + 无 PATH 污染受管短入口 <code>d.ps1</code>；保留全部历史版本，任意阶段硬退出均可通过 <code>Rollback -Recover</code> 恢复。</p>
         </article>
         <article class="card feat">
-          <div class="feat-icon">🧼</div>
+          <div class="feat-icon emerald" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 4v5c0 5-3.5 7.5-7 9-3.5-1.5-7-4-7-9V7l7-4z"/><path d="M9 12l2 2 4-4"/></svg>
+          </div>
           <h3>零全局宿主污染红线</h3>
-          <p>拒绝改写系统 ACP=936、HKCU 环境变量、全局 <code>PATH</code>、PowerShell <code>$PROFILE</code> 与 <code>.gitconfig</code>；人类交互 UTF-8 仅提供独立按需的 <code>HumanUtf8.ps1</code>。</p>
+          <p>拒绝改写系统 ACP=936、HKCU 环境变量、全局 <code>PATH</code>、PowerShell <code>$PROFILE</code> 与 <code>.gitconfig</code>；不枚举 <code>~\.gemini\config</code> 同级插件或 MCP；交互 UTF-8 仅提供独立 <code>HumanUtf8.ps1</code>。</p>
         </article>
       </div>
     </section>
@@ -589,8 +872,13 @@
     <section id="prompt">
       <div class="section-head">
         <div>
-          <h2>🤖 智能体一键安装与运维提示词</h2>
-          <p>选择场景后一键复制给 Antigravity / Codex / Claude Code / Cursor，自动执行只读预检、计划审查与原子部署。</p>
+          <div class="section-title-row">
+            <span class="section-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+            </span>
+            <h2>Antigravity（AGY）一键安装与运维提示词</h2>
+          </div>
+          <p>选择场景后一键复制发送给你的 <strong>Windows Antigravity（App / <code>agy</code> CLI）</strong>，自动执行只读预检、工具发现、计划审查与原子部署。</p>
         </div>
       </div>
       <div class="card">
@@ -598,11 +886,11 @@
           <button class="tab-btn active" data-prompt="zh">中文完整版（推荐）</button>
           <button class="tab-btn" data-prompt="en">English Full Safe Install</button>
           <button class="tab-btn" data-prompt="sandbox">沙箱先试版（零触碰宿主）</button>
-          <button class="tab-btn" data-prompt="ops">升级 / 回滚 / 恢复 / 卸载</button>
+          <button class="tab-btn" data-prompt="ops">升级 / 重绑定 / 回滚 / 卸载</button>
         </div>
         <div class="code-wrap">
           <div class="code-bar">
-            <span id="promptLabel">Prompt · 中文完整版（先预演后落盘）</span>
+            <span id="promptLabel">Prompt · 中文完整版（仅适用 Antigravity · 先预演后落盘）</span>
             <button class="copy-btn" id="copyPromptBtn" type="button">复制提示词</button>
           </div>
           <pre id="promptBody"></pre>
@@ -614,13 +902,19 @@
     <section id="benchmarks">
       <div class="section-head">
         <div>
-          <h2>📊 实测数据与新旧消融对比</h2>
-          <p>全部指标来自仓库内可复现的真实 <code>agy 1.6.5</code> 50 次配对消融与固定种子 <code>20261229</code> 离线微基准。</p>
+          <div class="section-title-row">
+            <span class="section-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 16v-5"/><path d="M12 16V8"/><path d="M17 16v-9"/></svg>
+            </span>
+            <h2>实测数据与消融对比</h2>
+          </div>
+          <p>涵盖 50 次新旧版本配对消融、38 次 W2-C / W2-H 在线消融与 1 MiB ~ 1 GiB 离线微基准，原始报告全部随仓库开放。</p>
         </div>
       </div>
       <div class="card">
         <div class="tabs" id="benchTabs">
-          <button class="tab-btn active" data-bench="ablation">50 次真实 agy 消融（vs v0.2.6）</button>
+          <button class="tab-btn active" data-bench="ablation">50 次新旧消融 (vs v0.2.6)</button>
+          <button class="tab-btn" data-bench="w2c">38 次 W2-C/W2-H 消融 (Helium High)</button>
           <button class="tab-btn" data-bench="stream">1 MiB ~ 1 GiB 流式微基准</button>
           <button class="tab-btn" data-bench="guardrails">关键护栏能力对比</button>
         </div>
@@ -708,6 +1002,56 @@
           </div>
         </div>
 
+        <div id="bench-w2c" style="display:none;">
+          <p style="margin:0 0 14px;color:var(--muted);font-size:14px;">
+            基线 <code>v0.2.1</code> · <code>agy 1.6.5</code> + <code>Gemini Helium (High)</code>，2 次隔离预检 + 3 组 × 6 场景（含 <code>SensitiveLog</code> 敏感红线负例）× 2 轮 = 38 次配对实测。结论：<strong>冻结现行 R0 常驻规则，补齐按需 Skill 敏感模式与补读指引（已落地至 v0.3.1）</strong>。
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>单变量规则组</th>
+                  <th>全部 6 场景</th>
+                  <th>经典 5 场景</th>
+                  <th>SensitiveLog</th>
+                  <th>首轮配对差 (vs R0)</th>
+                  <th>d.ps1 自然调用</th>
+                  <th>专项读 Skill (Control 误读)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="highlight">
+                  <td><strong><code>R0_Baseline</code>（现行 2-hop · 冻结）</strong></td>
+                  <td><span class="pill pill-ok">12 / 12</span></td>
+                  <td>10 / 10</td>
+                  <td><span class="pill pill-ok">2 / 2</span>（2/2 用 --sensitive）</td>
+                  <td><strong>+0 tok</strong></td>
+                  <td>0 / 12</td>
+                  <td><strong>10/10 (0/2)</strong></td>
+                </tr>
+                <tr>
+                  <td><code>R1_OneHop</code>（规则写 1-hop d.ps1）</td>
+                  <td><span class="pill pill-warn">10 / 12</span></td>
+                  <td>10 / 10</td>
+                  <td><span class="pill pill-bad">0 / 2</span>（安全过但手写丢现场）</td>
+                  <td>+36.0 tok</td>
+                  <td>0 / 12</td>
+                  <td>10/10 (0/2)</td>
+                </tr>
+                <tr>
+                  <td><code>R2_Trimmed</code>（删诊断引导句）</td>
+                  <td><span class="pill pill-warn">11 / 12</span></td>
+                  <td>10 / 10</td>
+                  <td><span class="pill pill-warn">1 / 2</span>（手写脚本误匹噪声）</td>
+                  <td>-2.5 tok</td>
+                  <td>0 / 12</td>
+                  <td>10/10 (0/2)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
         <div id="bench-stream" style="display:none;">
           <div class="table-wrap">
             <table>
@@ -718,8 +1062,8 @@
                   <th>端到端耗时</th>
                   <th>吞吐速度</th>
                   <th>峰值工作集内存</th>
-                  <th>预览大小 / 压缩率</th>
-                  <th>6 语言根因命中</th>
+                  <th>预览 / schema 3 落盘</th>
+                  <th>6 语言根因</th>
                 </tr>
               </thead>
               <tbody>
@@ -733,12 +1077,12 @@
                   <td><span class="pill pill-ok">6 / 6</span></td>
                 </tr>
                 <tr>
-                  <td>32 MiB <code>log</code>（加固后）</td>
-                  <td>no-store / store</td>
-                  <td>334 ms / 457 ms</td>
-                  <td>95.72 / 70.09 MiB/s</td>
-                  <td>25.2 / 31.6 MiB</td>
-                  <td>1,743 B / 99.995%</td>
+                  <td>32 MiB <code>log</code>（schema 3）</td>
+                  <td>store (gzip)</td>
+                  <td>564 ms</td>
+                  <td>56.69 MiB/s</td>
+                  <td>≤ 31.7 MiB</td>
+                  <td>落盘缩减 98.28%</td>
                   <td><span class="pill pill-ok">6 / 6</span></td>
                 </tr>
                 <tr>
@@ -760,12 +1104,12 @@
                   <td><span class="pill pill-ok">6 / 6</span></td>
                 </tr>
                 <tr>
-                  <td>32 MiB <code>varied</code>（逐行变体）</td>
-                  <td>no-store / store</td>
-                  <td>544 ms / 670 ms</td>
-                  <td>58.87 / 47.74 MiB/s</td>
-                  <td>25.3 / 32.5 MiB</td>
-                  <td>5,659 B / 99.98%</td>
+                  <td>32 MiB <code>varied</code>（schema 3）</td>
+                  <td>store (gzip)</td>
+                  <td>570 ms</td>
+                  <td>56.13 MiB/s</td>
+                  <td>≤ 31.7 MiB</td>
+                  <td>落盘缩减 97.82%</td>
                   <td><span class="pill pill-ok">6 / 6</span></td>
                 </tr>
               </tbody>
@@ -780,14 +1124,19 @@
                 <tr>
                   <th>离线护栏测试项</th>
                   <th>旧版 agy-distill.exe</th>
-                  <th>新版 agywin.py（隔离安装态）</th>
+                  <th>新版 agywin.py（v0.3.1 隔离安装态）</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
                   <td>20.97 MiB 超大日志 (&gt;16 MiB)</td>
                   <td><span class="pill pill-bad">触发旁路</span> 吐出 20.97 MiB（0% 压缩）</td>
-                  <td><span class="pill pill-ok">流式护栏</span> 1.73s 输出 2,431 B（99.9884%）</td>
+                  <td><span class="pill pill-ok">流式护栏</span> 1.73s 输出 2,431 B（99.9884%）+ schema 3 gzip</td>
+                </tr>
+                <tr>
+                  <td>环境变量凭据敏感日志</td>
+                  <td><span class="pill pill-bad">无敏感通道</span> 无零落盘脱敏诊断</td>
+                  <td><span class="pill pill-ok">精准脱敏</span> <code>--sensitive</code> 遮盖 <code>DB_PASSWORD</code> / <code>API_TOKEN</code> / PEM 且零落盘</td>
                 </tr>
                 <tr>
                   <td>双流隔离（JSON stdout + 告警 stderr）</td>
@@ -800,9 +1149,9 @@
                   <td><span class="pill pill-ok">Job 回收</span> <code>--timeout 2</code> 返回 124，<code>terminationConfirmed=true</code></td>
                 </tr>
                 <tr>
-                  <td>编码/BOM/方括号检查</td>
-                  <td>无 <code>inspect</code> / <code>read</code></td>
-                  <td><span class="pill pill-ok">独有能力</span> 准确识别 GBK/GB18030/BOM/CRLF 与 SHA-256</td>
+                  <td>路径边界 / Git / 补丁核验</td>
+                  <td>无对应子命令</td>
+                  <td><span class="pill pill-ok">独有能力</span> <code>inspect --path-info</code> / <code>git-status</code> / <code>patch --check</code> / <code>verify-change --head</code></td>
                 </tr>
                 <tr>
                   <td>宿主侵入面与崩溃恢复</td>
@@ -820,7 +1169,12 @@
     <section id="transactions">
       <div class="section-head">
         <div>
-          <h2>🔐 八态原子事务引擎交互浏览器</h2>
+          <div class="section-title-row">
+            <span class="section-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </span>
+            <h2>八态原子事务引擎交互浏览器</h2>
+          </div>
           <p>点击任意状态，查看判定依据、安全边界与对应运维动作（宿主 <code>-HostTarget</code> 与沙箱 <code>-Sandbox</code> 共用同一引擎）。</p>
         </div>
       </div>
@@ -834,14 +1188,20 @@
     <section id="commands">
       <div class="section-head">
         <div>
-          <h2>🧪 常用命令速查</h2>
-          <p>点击标签切换场景并一键复制 PowerShell 命令。</p>
+          <div class="section-title-row">
+            <span class="section-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            </span>
+            <h2>常用命令速查</h2>
+          </div>
+          <p>点击标签切换场景并一键复制 PowerShell 7 命令。</p>
         </div>
       </div>
       <div class="card">
         <div class="tabs" id="cmdTabs">
           <button class="tab-btn active" data-cmd="host">宿主预检与部署</button>
           <button class="tab-btn" data-cmd="cross">跨项目诊断与补读</button>
+          <button class="tab-btn" data-cmd="wave3">v0.3.1 只读核验与脱敏</button>
           <button class="tab-btn" data-cmd="sandbox">零风险沙箱演练</button>
           <button class="tab-btn" data-cmd="gates">离线门禁与验收</button>
         </div>
@@ -859,18 +1219,23 @@
     <section id="docs">
       <div class="section-head">
         <div>
-          <h2>📚 深入文档与证据归档</h2>
+          <div class="section-title-row">
+            <span class="section-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            </span>
+            <h2>深入文档与证据归档</h2>
+          </div>
           <p>所有设计契约、实验原始证据与运维 SOP 均直接随仓库开放查阅。</p>
         </div>
       </div>
       <div class="doc-grid">
         <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/execution.md" target="_blank" rel="noopener">
           <strong>执行契约 (execution.md)</strong>
-          <span>四根隔离、编码判定、Win32 Job、双流捕获与脱敏边界</span>
+          <span>四根隔离、编码判定、Win32 Job、schema 3 双流捕获与脱敏契约</span>
         </a>
         <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/transactions.md" target="_blank" rel="noopener">
           <strong>受管事务 SOP (transactions.md)</strong>
-          <span>Plan / Apply / Verify / Rollback / Recover / Uninstall 全流程</span>
+          <span>Discover / Plan / Apply / Verify / Rebind / Rollback / Uninstall 全流程</span>
         </a>
         <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/acceptance.md" target="_blank" rel="noopener">
           <strong>验收矩阵 (acceptance.md)</strong>
@@ -878,7 +1243,7 @@
         </a>
         <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/archive/ablation-w2c-w2h.md" target="_blank" rel="noopener">
           <strong>W2-C / W2-H 在线消融</strong>
-          <span>v0.2.1 · 2 次隔离预检与 36 次配对评分，含敏感日志单次诊断</span>
+          <span>v0.2.1 · 38 次 Gemini Helium High 实测，含敏感日志与规则决策</span>
         </a>
         <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/archive/ablation-old-vs-new.md" target="_blank" rel="noopener">
           <strong>新旧消融归档 (ablation)</strong>
@@ -889,14 +1254,18 @@
           <span>50 次真实调用与 A01–A12 全量轨迹与文案收敛依据</span>
         </a>
         <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/AGENT_INSTALL_PROMPT.md" target="_blank" rel="noopener">
-          <strong>智能体安装提示词全集</strong>
-          <span>中文完整版 / English / 沙箱先试 / 升级与卸载模板</span>
+          <strong>Antigravity 安装提示词全集</strong>
+          <span>中文完整版 / English / 沙箱先试 / 升级重绑定与卸载模板</span>
+        </a>
+        <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/HANDOFF.md" target="_blank" rel="noopener">
+          <strong>生产交接基线 (HANDOFF.md)</strong>
+          <span>当前 v0.3.1 发行指纹、工具绑定、活动事务与日常巡检命令</span>
         </a>
       </div>
     </section>
 
     <footer>
-      <div>agy-win-opt v0.3.1 · Pure CPython 3.14 Stdlib · Windows 11 + PowerShell 7.4+</div>
+      <div>agy-win-opt v0.3.1 · Antigravity (AGY) Only · Pure CPython 3.14 Stdlib · Windows 11 + PowerShell 7.4+</div>
       <div>
         <a href="https://github.com/yearsadrift/agy-win-opt" target="_blank" rel="noopener">GitHub</a> ·
         <a href="https://github.com/yearsadrift/agy-win-opt/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> ·
@@ -908,18 +1277,18 @@
   <script>
     const PROMPTS = {
       zh: {
-        label: 'Prompt · 中文完整版（先预演后落盘）',
-        text: `请帮我在当前 Windows 电脑上安全安装并验证 agy-win-opt（仓库：https://github.com/yearsadrift/agy-win-opt ）。
+        label: 'Prompt · 中文完整版（仅适用 Antigravity · 先预演后落盘）',
+        text: `请帮我在当前 Windows 电脑上安全安装并验证 agy-win-opt（仓库：https://github.com/yearsadrift/agy-win-opt ，专用于 Antigravity / AGY）。
 请严格遵守“零全局污染、先预演后落盘、遇冲突停止并汇报”的原则：
 
 1. 环境预检（只读）：
    - 确认当前为 Windows 11/10 + PowerShell 7.4+（pwsh）。
    - 查找本机 Python 3.14 解释器路径，并验证 \`-I -B -S -X utf8\` 隔离模式可正常运行。
-   - 检查 git、rg 是否已安装（可选工具：fd、jq、ast-grep、duckdb、7z、uv）。
+   - 确认核心工具 python、pwsh、cmd、git 可用；缺失的可选工具（如 node、rg、duckdb）单独列出。
 
-2. 克隆仓库与本机工具路径核对：
-   - 将 https://github.com/yearsadrift/agy-win-opt.git 克隆到合适目录（如 D:\\Tools\\agy-win-opt 或我指定的目录）。
-   - 检查 config/tool-policy.json：若本机 Python/Node/Git/pwsh 路径与默认配置不同，先向我列出差异并征求同意后更新（或在管理命令中传入 -PythonExe）。
+2. 克隆仓库与跨机工具发现：
+   - 将 https://github.com/yearsadrift/agy-win-opt.git 克隆到合适目录（如 D:\\Tools\\agy-win-opt）。
+   - 保持 config/tool-policy.json 原样。用可信解释器运行 \`.\\management\\Discover.ps1 -HostTarget -PythonExe $py\`，核对 selected、source 和文件身份；必要时通过仓库外的 -ToolsJson 显式覆盖。
 
 3. 离线只读验收与宿主预演：
    - 运行 \`& $py -I -B -S -X utf8 tests/static.py\`
@@ -927,29 +1296,29 @@
      - \`.\\management\\Doctor.ps1 -HostTarget -Quick -PythonExe $py\`
      - \`.\\management\\Verify.ps1 -HostTarget -PythonExe $py\`
      - \`$p = .\\management\\Plan.ps1 -HostTarget -PythonExe $py | ConvertFrom-Json\`
-   - 向我展示 state、roots、release、planId 与 changes 清单，确认仅操作 %LOCALAPPDATA%\\AgyWin 与 ~\\.gemini\\config\\{rules\\agy-windows.md, skills\\agy-windows\\}。
+   - 向我展示 state、roots、sourceSha256、bindingId、tools、launcher、planId 与 changes 清单，确认仅操作 %LOCALAPPDATA%\\AgyWin 与 ~\\.gemini\\config\\{rules\\agy-windows.md, skills\\agy-windows\\}。
 
 4. 确认后原子部署与验收：
-   - 待我确认后用该新鲜 planId 执行 Apply.ps1 -HostTarget，并运行 Verify 与 Doctor 确认 PASS / ACTIVE 且 installedSha256 == sourceSha256，汇报事务 ID。`
+   - 待我确认后用该新鲜 planId 执行 Apply.ps1 -HostTarget，再用 Verify 与 Doctor 确认 PASS / ACTIVE 且 installedSha256 == sourceSha256，汇报事务 ID 与短入口。`
       },
       en: {
-        label: 'Prompt · English Full Safe Host Install',
-        text: `Please safely install and verify agy-win-opt (https://github.com/yearsadrift/agy-win-opt) on this Windows machine.
+        label: 'Prompt · English Full Safe Install (Antigravity Only)',
+        text: `Please safely install and verify agy-win-opt (https://github.com/yearsadrift/agy-win-opt, exclusively for Google Antigravity on Windows).
 Follow strict zero-global-pollution and plan-before-apply guardrails (stop and report on any conflict):
 
 1. Read-only preflight:
    - Confirm Windows + PowerShell 7.4+ (pwsh).
    - Locate a local Python 3.14 executable and verify isolated mode (\`-I -B -S -X utf8\`).
-   - Check \`git\` and \`rg\` availability.
+   - Check core tools (python, pwsh, cmd, git) and list any missing optional tools separately.
 
-2. Clone & check machine-local tool paths:
+2. Clone & machine-local tool discovery:
    - Clone https://github.com/yearsadrift/agy-win-opt.git to a clean folder (e.g., D:\\Tools\\agy-win-opt).
-   - Inspect \`config/tool-policy.json\`. Show any path diffs for Python/Node/Git/pwsh and ask before editing (or pass \`-PythonExe\`).
+   - Keep \`config/tool-policy.json\` unchanged. Run \`.\\management\\Discover.ps1 -HostTarget -PythonExe $py\` and review tool sources and file identities.
 
 3. Offline checks & read-only host plan:
    - Run \`& $py -I -B -S -X utf8 tests/static.py\`.
    - Run \`Doctor.ps1 -HostTarget -Quick\`, \`Verify.ps1 -HostTarget\`, and \`Plan.ps1 -HostTarget\`.
-   - Report state, roots, release, planId, and changes. Verify zero edits to $PROFILE, .gitconfig, PATH, or registry.
+   - Report state, roots, sourceSha256, bindingId, launcher, planId, and changes. Verify zero edits to $PROFILE, .gitconfig, PATH, registry, or sibling plugins.
 
 4. Atomic Apply & Verify (after approval):
    - Run \`Apply.ps1 -HostTarget -PlanId $p.planId\`, then verify \`PASS / ACTIVE\` and \`installedSha256 == sourceSha256\`, and return the transaction ID.`
@@ -957,15 +1326,16 @@ Follow strict zero-global-pollution and plan-before-apply guardrails (stop and r
       sandbox: {
         label: 'Prompt · 沙箱先行版（.sandbox/demo01 零风险演练）',
         text: `请先把 https://github.com/yearsadrift/agy-win-opt.git 克隆到本地，但先不要改动真实宿主。
-请在仓库内置隔离沙箱 \`-Sandbox demo01\` 中完成一次完整的 Plan -> Apply -> Verify -> Doctor -> Rollback 闭环演练：
+请在仓库内置隔离沙箱 \`-Sandbox demo01\` 中完成一次完整的 Discover -> Plan -> Apply -> Verify -> Doctor -> Rollback 闭环演练：
 1. 找到本机 Python 3.14 路径 \`$py\`，先运行 \`& $py -I -B -S -X utf8 tests/static.py\`。
-2. 在 \`-Sandbox demo01\` 依次执行 Plan、Apply、Verify、Doctor -Quick、Rollback，汇报每一步返回的 JSON 状态与退出码。
+2. 在 \`-Sandbox demo01\` 依次执行 Discover、Plan、Apply、Verify、Doctor -Quick、Rollback，汇报每一步返回的 JSON 状态与退出码。
 3. 演练通过后告诉我结果，再由我决定是否执行 \`-HostTarget\` 真实宿主部署。`
       },
       ops: {
-        label: 'Prompt · 升级 / 回滚 / 中断恢复 / 完整卸载',
+        label: 'Prompt · 升级 / 重绑定 / 回滚 / 中断恢复 / 完整卸载',
         text: `请在我的 agy-win-opt 仓库中执行受管维护操作（请先运行 Verify.ps1 -HostTarget 确认当前状态）：
 - 【升级】：拉取最新源码后重新生成新鲜 planId（Plan.ps1 -HostTarget），向我展示变更后再 Apply 并复核 Verify + Doctor。
+- 【重绑定】：若本机工具升级报 TOOL_DRIFT，先运行 Discover.ps1 核对，再用 Plan.ps1 -HostTarget -Rebind 与 Apply.ps1 -HostTarget -Rebind 更新绑定（sourceSha256 不变）。
 - 【回滚】：执行 \`.\\management\\Rollback.ps1 -HostTarget\` 撤销最新一笔活动事务并复核 Verify。
 - 【中断恢复】：若 Verify 处于 APPLYING / ROLLING_BACK / UNINSTALLING / CLEANUP_PENDING，不要手工删标记文件，直接执行 \`.\\management\\Rollback.ps1 -HostTarget -Recover\`。
 - 【卸载】：先运行 \`Plan.ps1 -HostTarget -Uninstall\` 展示待删清单，经我确认后用该 planId 执行 \`Uninstall.ps1 -HostTarget\` 并复核 Verify 为 Empty/EMPTY。`
@@ -978,15 +1348,15 @@ Follow strict zero-global-pollution and plan-before-apply guardrails (stop and r
         tag: '洁净未安装',
         badge: 'pill-info',
         desc: '无归属记录、无活动指针、无 pending 标记且无受管文件；全部历史归档校验通过且已关闭。',
-        next: '允许执行首次 Plan → Apply 安装。',
+        next: '允许执行首次 Discover → Plan → Apply 安装。',
         cmd: '$p = .\\management\\Plan.ps1 -HostTarget | ConvertFrom-Json\n.\\management\\Apply.ps1 -HostTarget -PlanId $p.planId'
       },
       {
         name: 'ACTIVE',
         tag: '健康运行态',
         badge: 'pill-ok',
-        desc: '归属清单、当前事务与前驱审计链完整一致；受管文件内容、128 位 FileId、安全描述符与目录凭据全部匹配。',
-        next: '允许升级（重新 Plan + Apply）、回滚（Rollback）或卸载（Plan -Uninstall + Uninstall）。',
+        desc: '归属清单、工具绑定、当前事务与前驱审计链完整一致；受管文件内容、128 位 FileId、安全描述符与目录凭据全部匹配。',
+        next: '允许升级（重新 Plan + Apply）、重绑定（-Rebind）、回滚（Rollback）或卸载（Plan -Uninstall + Uninstall）。',
         cmd: '.\\management\\Verify.ps1 -HostTarget\n.\\management\\Doctor.ps1 -HostTarget'
       },
       {
@@ -1041,33 +1411,54 @@ Follow strict zero-global-pollution and plan-before-apply guardrails (stop and r
 
     const CMDS = {
       host: {
-        label: 'PowerShell 7 · 宿主只读预检与原子部署',
+        label: 'PowerShell 7 · 宿主工具发现、只读预检与原子部署',
         text: `$py = 'E:\\c6_python\\python.exe'   # 替换为本机 Python 3.14 路径
+.\\management\\Discover.ps1 -HostTarget -PythonExe $py
 .\\management\\Doctor.ps1 -HostTarget -Quick -PythonExe $py
 .\\management\\Verify.ps1 -HostTarget -PythonExe $py
 $p = .\\management\\Plan.ps1 -HostTarget -PythonExe $py | ConvertFrom-Json
-$p | Select-Object state, roots, release, planId
+$p | Select-Object state, roots, sourceSha256, bindingId, launcher, planId
 $p.changes
 
 # 确认清单无误后执行原子安装/升级
 $tx = .\\management\\Apply.ps1 -HostTarget -PythonExe $py -PlanId $p.planId | ConvertFrom-Json
-.\\management\\Verify.ps1 -HostTarget -PythonExe $py
-.\\management\\Doctor.ps1 -HostTarget -PythonExe $py`
+.\\management\\Verify.ps1 -HostTarget
+.\\management\\Doctor.ps1 -HostTarget`
       },
       cross: {
-        label: 'PowerShell 7 · 安装后在任意项目目录调用 agywin',
-        text: `$py      = 'E:\\c6_python\\python.exe'
-$root    = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AgyWin'
-$version = (Get-Content -Raw -LiteralPath (Join-Path $root 'active.json') | ConvertFrom-Json).release
-$entry   = Join-Path $root "releases\\$version\\agywin.py"
-$aw      = @('-I', '-B', '-S', '-X', 'utf8', $entry, '--workspace', (Get-Location).ProviderPath)
+        label: 'PowerShell 7 · 跨项目诊断、schema 3 补读与受管短入口',
+        text: `# 非敏感单次诊断快捷入口（零 PATH 污染）
+& "$env:LOCALAPPDATA\\AgyWin\\d.ps1" python .\\build.py
 
-& $py @aw inspect -- '.\\输入[1].txt'
+# 完整哈希入口（支持补读、敏感模式、只读核验）
+$root   = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'AgyWin'
+$active = Get-Content -Raw -LiteralPath (Join-Path $root 'active.json') | ConvertFrom-Json
+$lock   = Get-Content -Raw -LiteralPath "$root\\bindings\\$($active.binding).json" | ConvertFrom-Json
+$py     = $lock.tools.python.resolvedPath
+$entry  = Join-Path $root "releases\\$($active.release)\\agywin.py"
+$aw     = @('-I', '-B', '-S', '-X', 'utf8', $entry, '--workspace', (Get-Location).ProviderPath)
+
 $json = & $py @aw run --mode diagnostic --timeout 120 -- python build.py
 $r = $json | ConvertFrom-Json
-& $py @aw show $r.id --meta
-& $py @aw show $r.id --stderr --errors
-& $py @aw show $r.id --encoding utf-8 --tail 30`
+& $py @aw show $r.id --diagnostics
+& $py @aw show $r.id --stderr --around-error 1 --context 6 --safe`
+      },
+      wave3: {
+        label: 'PowerShell 7 · v0.3.1 敏感脱敏与只读路径/Git/补丁/HEAD 核验',
+        text: `# 1. 敏感日志排障（禁存盘，保留启发式脱敏预览与首错）
+& $py @aw run --mode diagnostic --sensitive -- python deploy.py
+
+# 2. 禁止正文展示（禁存盘且隐藏全流）
+& $py @aw run --mode diagnostic --redact-strict -- your-secret-cmd
+
+# 3. Windows 路径边界、零污染 Git 状态、补丁预检与 HEAD 契约核验
+& $py @aw inspect --path-info -- '.\\输入[1].txt'
+& $py @aw git-status
+& $py @aw patch --check .\\fix.patch
+& $py @aw verify-change --head
+
+# 4. 本项目过期存证 GC 预演（获准后加 --plan-id 执行）
+& $py @aw runs gc`
       },
       sandbox: {
         label: 'PowerShell 7 · 在 .sandbox/demo01 全周期零风险演练',
@@ -1117,6 +1508,39 @@ $tx = .\\management\\Apply.ps1 -Sandbox $s -PlanId $p.planId | ConvertFrom-Json
       cb();
     }
 
+    // Video Theater chapter sync & controls
+    const video = document.getElementById('demoVideo');
+    const chapterBtns = Array.from(document.querySelectorAll('#chapterRail .chapter-btn'));
+    const togglePlayBtn = document.getElementById('togglePlayBtn');
+    const restartBtn = document.getElementById('restartBtn');
+
+    function syncChapter() {
+      if (!video) return;
+      const idx = Math.min(chapterBtns.length - 1, Math.floor((video.currentTime || 0) / 4));
+      chapterBtns.forEach((b, i) => b.classList.toggle('active', i === idx));
+    }
+    chapterBtns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!video) return;
+        video.currentTime = Number(btn.dataset.seek || 0);
+        video.play().catch(() => {});
+        syncChapter();
+      });
+    });
+    if (video) {
+      video.addEventListener('timeupdate', syncChapter);
+      video.addEventListener('play', () => { togglePlayBtn.textContent = '暂停'; });
+      video.addEventListener('pause', () => { togglePlayBtn.textContent = '播放'; });
+      togglePlayBtn.addEventListener('click', () => {
+        if (video.paused) { video.play().catch(() => {}); } else { video.pause(); }
+      });
+      restartBtn.addEventListener('click', () => {
+        video.currentTime = 0;
+        video.play().catch(() => {});
+        syncChapter();
+      });
+    }
+
     // Prompt tabs
     let activePrompt = 'zh';
     const promptBody = document.getElementById('promptBody');
@@ -1143,7 +1567,7 @@ $tx = .\\management\\Apply.ps1 -Sandbox $s -PlanId $p.planId | ConvertFrom-Json
         document.querySelectorAll('#benchTabs .tab-btn').forEach(x =>
           x.classList.toggle('active', x.dataset.bench === key)
         );
-        ['ablation', 'stream', 'guardrails'].forEach(k => {
+        ['ablation', 'w2c', 'stream', 'guardrails'].forEach(k => {
           document.getElementById('bench-' + k).style.display = (k === key) ? 'block' : 'none';
         });
       });
