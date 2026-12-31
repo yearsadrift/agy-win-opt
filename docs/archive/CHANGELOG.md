@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-30 · v0.3.0（Wave 3 只读变更检查与 schema 3 存证）及真机升级
+
+- **本地提交 `1853685`** 共 25 个文件。新增 `inspect --path-info`、`git-status`、`patch --check` 与 `verify-change`，支持路径风险识别、Git 状态、统一差异预检及按摘要、快照或 HEAD 核验改动。schema 3 分别记录接收、原文和落盘的长度与 SHA-256，支持 gzip、索引补读和项目级 `runs gc`，兼读 schema 2。见[执行契约](../execution.md)与[事务 SOP](../transactions.md)。
+- **回归与门禁**恢复宿主 `runs`、P08、P09、D19、D24 的真实 `mklink /J` 夹具。全量 [312/312](../../benchmarks/reports/acceptance.json) 通过，原 261 项保留，新增 51 项，0 失败、0 错误、0 跳过，含发现耗时 618.930 s。静态矩阵 187 项、隔离 Ruff、mypy（27 个源码文件）和阶段 4 回放 8/8 全过。规则 159/160、Skill 模板 765/1200、常驻 239/300，6 份参考未变。
+- **真机原子升级**由 v0.2.1 事务 `6c9ad4dd0ecb482abb545cb6caf4c75a` 升级至 `33f4b6d33b084829a53dc4dc2d905080`。不传 `-PythonExe` 或 `-Tool`，`planId` 为 `b8ededef6255462c13c00bd9cf9461f135b07352e39dec2ccb03f9256fc2269c`。44 项变更包括新增 42 个发行文件、替换集成 `SKILL.md` 和 `active.json`。保留四个旧发行，短入口、集成规则、参考和绑定文件均未重写。
+  - `release`、`sourceSha256`、`installedSha256` 一致，均为 `668a345fc59dac1e9cef6517d963720b5e111b62e8143582d4e66bf17a5dfbc3`。沿用 `bindingId` 为 `4796bebc2d4252c5fddfdb60bc262d3c20db45004390e4f9667ecc8d26db8b98`，18/18 项工具通过校验。`Verify` 和完整 `Doctor` 均为 `PASS / ACTIVE`。
+  - 外部中文方括号目录实测短入口和哈希入口。schema 3 将 1,200,023 B 的 stdout 存为 12,280 B gzip 和 16 B 索引。元数据、诊断、错误上下文、原始字节和运行列表核验通过。GBK 回溯显式指定编码后与 `python -X utf8` 默认补读均定位到第 3 行。路径边界、独立仓库 `git-status`、补丁只读预检和 `verify-change --head` 通过。
+  - 项目 GC 回收 1 条模拟过期记录（287 B），保留 2 条新记录。按项目核对两条运行 ID 后经 `RunsPrune` 回收 25,068 B，原有宿主记录保留。外部目录已删除，复验 `Verify` 为 `PASS / ACTIVE`，`Plan` 为 `0 changes`。
+
 ## 2026-12-30 · v0.2.1（Wave 2B 多生态结构化诊断、索引补读、管道强化与冷启动优化）与真机升级
 
 - **实施范围**（提交 `648c611`，共 29 个文件，零常驻规则/Skill 变更、零在线模型消耗）：
