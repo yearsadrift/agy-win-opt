@@ -1,8 +1,8 @@
 {
-  "utc": "2026-12-31T04:31:22.960479+00:00",
-  "durationSec": 618.93,
-  "sourceSha256": "668a345fc59dac1e9cef6517d963720b5e111b62e8143582d4e66bf17a5dfbc3",
-  "tests": 312,
+  "utc": "2026-12-31T07:19:23.528151+00:00",
+  "durationSec": 689.821,
+  "sourceSha256": "082f670b26a4860e51a92f0b68298f45d586ab8b5734ed2d9bd80d1bc47b669f",
+  "tests": 318,
   "errors": [],
   "failures": [],
   "skipped": [],
@@ -113,6 +113,8 @@
     "test_evidence.Logs.test_L09_statistics",
     "test_evidence.Logs.test_L10_strict",
     "test_evidence.Logs.test_batch_cache_boundaries",
+    "test_evidence.Logs.test_environment_credentials",
+    "test_evidence.Logs.test_environment_window",
     "test_evidence.Logs.test_hidden_window_still_tracks_pem",
     "test_evidence.Logs.test_no_false_redaction",
     "test_evidence.Logs.test_pem_cut_points",
@@ -286,6 +288,7 @@
     "test_wave3_archive.Archive.test_R16_quota_prefix",
     "test_wave3_archive.Archive.test_R17_short_member",
     "test_wave3_archive.Archive.test_R18_write_validation",
+    "test_wave3_archive.Archive.test_R19_scoped_manifest",
     "test_wave3_changes.Changes.test_C01_file",
     "test_wave3_changes.Changes.test_C02_multi",
     "test_wave3_changes.Changes.test_C03_mismatch",
@@ -301,6 +304,7 @@
     "test_wave3_changes.Changes.test_C13_scope",
     "test_wave3_changes.Changes.test_C14_baseline_guard",
     "test_wave3_changes.Changes.test_C15_ambiguity",
+    "test_wave3_changes.Changes.test_C16_first_separator",
     "test_wave3_changes.Paths.test_T01_default",
     "test_wave3_changes.Paths.test_T02_identity",
     "test_wave3_changes.Paths.test_T03_max_path",
@@ -318,6 +322,8 @@
     "test_wave3_git.Git.test_G07_missing",
     "test_wave3_git.Git.test_G08_local_filter",
     "test_wave3_git.Git.test_G09_reparse",
-    "test_wave3_git.Git.test_G10_verify_head"
+    "test_wave3_git.Git.test_G10_verify_head",
+    "test_wave3_git.Git.test_G11_explicit_case",
+    "test_wave3_git.Git.test_G12_case_conflict"
   ]
 }

@@ -14,7 +14,9 @@ URL_FRAGMENT = re.compile(r"([a-z][a-z0-9+.-]{0,31}://)(?:[^\s/:@]+:[^\s/@]*|[^\
 HEADER = re.compile(r"""\b((?:proxy-)?authorization["']?\s*[:=]\s*)[^\r\n]+""", re.I)
 TOKEN = re.compile(r"\b(?:(?:gh[pousr]_|github_pat_|glpat-|sk-|xox[baprs]-)[\w.-]{8,}"
                    r"|(?:AKIA|ASIA)[A-Z0-9]{16}\b)")
-LABEL = (r"""\b(?:authorization|api[_-]?key|(?:access|refresh|auth|id)[_-]?token|"""
+# 下划线也是单词字符。只在完整标签或环境变量的后缀处识别，避免命中普通单词。
+LABEL = (r"""(?:\b|(?<=_))(?:authorization|api[_-]?key|(?:access|refresh|auth|id)[_-]?token|"""
+         r"""secret[_-]?access[_-]?key|"""
          r"""password|passwd|(?:client[_-]?)?secret|token|private[_-]?key)["']?""")
 INCOMPLETE = re.compile(rf"""(?:{LABEL}\s*(?:[:=]\s*)?|\bbearer\s*)$""", re.I)
 SECRET = re.compile(
@@ -42,7 +44,8 @@ MASK_DIGITS = str.maketrans("123456789", "000000000")
 def redact(match):
     key = match["key"]
     value = match["value"]
-    if key.lower().startswith("token") and value == "0":
+    prefixed = match.start() > 0 and match.string[match.start() - 1] == "_"
+    if not prefixed and key.lower().startswith("token") and value == "0":
         return match[0]
     return key + "[REDACTED]"
 
@@ -159,7 +162,7 @@ class Filter:
         masked = self.hidden
         sensitive = self.private or "[REDACTED]" in value
         if not last or cr:
-            sensitive |= bool(INCOMPLETE.search(line.rstrip()[-128:]))
+            sensitive |= bool(INCOMPLETE.search(line.rstrip()))
         if not last:
             # 即使此窗已隐藏，尾部也可能是另一段 PEM 的开头或结尾。
             self.pending = line[-256:]

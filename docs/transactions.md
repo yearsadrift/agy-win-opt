@@ -149,13 +149,13 @@ v0.3.0 的 schema 3 仅用于 `runs` 下的**运行存证**。双根部署、八
 
 ### 当前项目 GC
 
-在同一个工作根和存储区执行以下两步。`$aw` 是[执行契约](execution.md)中的完整入口参数。`runs gc` 默认只读，无运行区时也不建目录。它只选择本项目已过区域留存期的记录，不返回其他项目的清单。`usedBytes`、`records` 为本项目计量，`releaseBytes` 包含实际落盘流与索引。
+在同一个工作根和存储区执行以下两步。`$aw` 是[执行契约](execution.md)中的完整入口参数。`runs gc` 默认只读，无运行区时也不建目录。它只选择本项目已过区域留存期的记录，已通过元数据校验且属于本项目的记录如有文件清单异常，`skipped` 返回 ID 和 `manifest_mismatch`，不回收该记录。其他项目及归属未知项不进入项目报告。`usedBytes`、`records` 为本项目计量，`releaseBytes` 包含实际落盘流与索引。
 
 ```powershell
 $plan = & $py @aw runs gc | ConvertFrom-Json
 if ($LASTEXITCODE -or !$plan.planId) { throw 'GC 计划失败' }
 $plan | Select-Object matches,skipped,releaseBytes
-# 确认回收清单后才执行
+# 核对回收清单并取得明确授权后才执行
 & $py @aw runs gc --plan-id $plan.planId
 ```
 

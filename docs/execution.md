@@ -64,8 +64,8 @@ $before | Set-Content -LiteralPath '.\baseline.json' -Encoding utf8NoBOM
 ```
 
 - `--baseline <报告>` 仅接受同一项目成功的快照。逐项重验全部基线成员。未列为允许改动的成员若发生哈希变化，返回 `unexpected_file`。不传文件表示所有成员都应保持原样。快照不枚举未收录的新文件，须由调用方保护快照本身。
-- `--head` 或 `--baseline HEAD` 使用状态查询返回的固定提交 ID，经 `ls-tree -z` 与普通 blob ID 读取基线。无文件参数时检查状态中全部改动。有参数时也检查指定文件，并把其他改动报告为意外文件。重命名、复制以原路径取基线，冲突、缺失文件报错。新文件仅能检查当前内容。比较对象是 HEAD 原始字节和磁盘文件，索引状态用于发现改动，不验证单独暂存的内容。Git 的换行转换可能使检出的文件与仓库字节不同。
-- 对比时即使允许内容变化，也检查 `bom_changed`、`encoding_changed`、`newline_changed`、`terminal_changed` 和 `invalid_encoding`。结果仅覆盖本次逐文件读取，多个文件之间没有全局原子快照。
+- `--head` 或 `--baseline HEAD` 使用状态查询返回的固定提交 ID，经 `ls-tree -r -t -z --full-tree` 枚举一次提交树，按完整路径忽略大小写唯一匹配，再按普通 blob ID 读取基线。即使仓库干净也检查显式路径，大小写不同的真实路径记入 `originalPath`。同名冲突报 `ambiguous_head_path`，精确拼写也不能绕过冲突。无文件参数时检查状态中全部改动。有参数时也检查指定文件，并把其他改动报告为意外文件。重命名、复制以原路径取基线，冲突、缺失文件报错。新文件仅能检查当前内容。比较对象是 HEAD 原始字节和磁盘文件，索引状态用于发现改动，不验证单独暂存的内容。Git 的换行转换可能使检出的文件与仓库字节不同。
+- 对比时即使允许内容变化，也检查 `bom_changed`、`encoding_changed`、`newline_changed`、`terminal_changed` 和 `invalid_encoding`。原文件 `newline=none` 时，`patch --check` 与 `verify-change` 均允许首次建立单一 LF 或 CRLF，尾随换行仍独立核验。结果仅覆盖本次逐文件读取，多个文件之间没有全局原子快照。
 
 ### Git 状态
 
@@ -118,10 +118,11 @@ $aw = @('-I','-B','-S','-X','utf8',"$root\releases\$($active.release)\agywin.py"
 $run = & $py @aw run --mode diagnostic --timeout 60 -- git --no-pager --version
 $rc = $LASTEXITCODE
 $r = $run | ConvertFrom-Json
-& $py @aw show $r.id --meta
-& $py @aw show $r.id --encoding utf-8 --tail 20
-& $py @aw show $r.id --safe --encoding utf-8 --lines 20:40
-& $py @aw show $r.id --stderr --errors
+$run
+# 先看 stages、terminationConfirmed、delivery、capture 和 views 各流的根因与首错。
+# 信息不足且有存证时才查诊断，按实际流名和事件编号补读。
+# & $py @aw show $r.id --diagnostics
+# & $py @aw show $r.id --stderr --around-error 1 --context 6 --safe
 ```
 
 - 允许直接调用获准的本地 exe。参数按 Windows 常见 CRT 规则序列化。自定义命令行解析器仍需按工具验证。
@@ -176,4 +177,4 @@ $r = & $py @aw run --mode diagnostic --pipeline-json $pipe --stream-encoding std
 
 show 持有读租约。`--meta` 检查全部已提交流，其他补读检查所选流。压缩流先核验两层内容，再从同一个受保护句柄解压并补读。`--tail`、`--lines` 和 `--around-error` 都使用原始文本位置。gzip 向后定位可能从头解压，短区间也要支付完整校验成本。--safe 可与 --lines 或 --tail 组合，从流首推进控制串与 PEM 状态，仅输出选中行的脱敏文本。--safe 与 --raw 互斥。--raw 仍输出已存原始字节。补读不完整存证的已存前缀后返回 125，可用 --meta 查询取消和捕获状态。
 
---no-store 不生成运行目录，--sensitive 限制在预览模式且禁落盘。--redact-strict 禁存盘并隐藏输出正文。预览对常见 token、密码和认证头做启发式脱敏。默认原始日志不脱敏。敏感任务不要在 argv 中传递秘密，且避免把原文送入模型。子进程自己的文件与网络行为不受此选项控制。
+`--no-store` 不写运行记录，raw 仍传原文。敏感日志要保留首错时用 `run --mode diagnostic --sensitive -- 程序 参数`，正文不可展示时用 `run --redact-strict -- 程序 参数`。两者禁存盘且不可补读。预览、结构化诊断和 `show --safe` 对常见 token、密码、认证头和 `DB_PASSWORD`、`API_TOKEN`、`AWS_SECRET_ACCESS_KEY` 等变量做启发式脱敏，可能漏遮。默认原始日志不脱敏。敏感任务不要在 argv 中传递秘密，且避免把原文送入模型。子进程自己的文件与网络行为不受此选项控制。

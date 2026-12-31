@@ -94,8 +94,10 @@ def parser(argv):
             q.add_argument("--cwd", default=".")
             q.add_argument("--stdin")
             q.add_argument("--run-id")
-            q.add_argument("--no-store", action="store_true")
-            q.add_argument("--sensitive", action="store_true")
+            q.add_argument("--no-store", action="store_true",
+                           help="禁存盘，不写运行记录，raw 仍原样透传")
+            q.add_argument("--sensitive", action="store_true",
+                           help="禁存盘，text 或 diagnostic 保留启发式脱敏预览，diagnostic 含首错和诊断")
             q.add_argument("--redact-strict", action="store_true", help="禁存盘且不输出正文")
             q.add_argument("--pipeline", help="多段 argv 的 JSON 文件，最大 256 KiB")
             q.add_argument("--pipeline-json", help="内联 JSON argv 数组，最大 16 KiB")

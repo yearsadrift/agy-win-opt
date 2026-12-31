@@ -267,3 +267,22 @@ class Archive(Case):
         c.finish(result)
         self.assertEqual(result["capture"], "metadata_error")
         self.invoke("show", c.id, "--raw", rc=125)
+
+    def test_R19_scoped_manifest(self):
+        own = self.complete()
+        foreign = self.complete(project="a" * 64)
+        unknown = self.complete()
+        for record in (own, foreign):
+            self.expire(record)
+            (record.dir / "extra.txt").write_bytes(b"keep")
+        unknown.meta.write_bytes(b"{}")
+        plan = self.gc()
+        self.assertEqual(plan["records"], 1)
+        self.assertFalse(plan["matches"])
+        self.assertEqual(plan["skipped"], [dict(id=own.id, reason="manifest_mismatch")])
+        for hidden in (foreign.id, foreign.project, unknown.id):
+            self.assertNotIn(hidden, str(plan))
+        result = self.gc("--plan-id", plan["planId"])
+        self.assertEqual(result["removed"], 0)
+        self.assertEqual(result["skipped"], plan["skipped"])
+        self.assertTrue(all(c.meta.exists() for c in (own, foreign, unknown)))

@@ -3,7 +3,7 @@
 import re
 import sys
 
-from .changes import bounded, decode, relative
+from .changes import bounded, decode, newline_changed, relative
 from .common import sha
 from .paths import project_file
 
@@ -129,8 +129,7 @@ def simulate(raw, hunks, encoding):
     check_text, after = decode(updated, before["encoding"])
     if check_text != body or before["bom"] != after["bom"]:
         raise Mismatch("encoding_changed")
-    if after["newline"] == "mixed" or (before["newline"] != "none" and
-                                        after["newline"] not in ("none", before["newline"])):
+    if after["newline"] != "none" and newline_changed(before["newline"], after["newline"]):
         raise Mismatch("newline_changed", expected=before["newline"], actual=after["newline"])
     if before["terminal"] != after["terminal"] and text and body:
         raise Mismatch("terminal_changed")

@@ -215,7 +215,7 @@ def exact(folder, m):
     return paths
 
 
-def usage(root, issues, deadline=None):
+def usage(root, issues, deadline=None, *, scoped_project=None):
     """分开统计有效记录、未完成写入与孤儿。已知记录的元数据不占流配额。"""
     entries: list[tuple] = []
     counts: dict[str, dict] = {}
@@ -227,14 +227,18 @@ def usage(root, issues, deadline=None):
             raise TimeoutError("运行区清点超时")
         if folder.name == ".lock":
             continue
-        count += 1
         try:
             require(ID.fullmatch(folder.name))
             meta = read_meta(folder)  # open_file 同时核验全部父目录
         except INVALID:
-            warn(issues, folder, "invalid_or_orphan")
-            used += inventory_size(folder, issues)
+            if scoped_project is None:
+                count += 1
+                warn(issues, folder, "invalid_or_orphan")
+                used += inventory_size(folder, issues)
             continue
+        if scoped_project is not None and meta["project"] != scoped_project:
+            continue
+        count += 1
         try:
             size = 0
             for path in exact(folder, meta):
@@ -251,9 +255,14 @@ def usage(root, issues, deadline=None):
                     size += info.st_size
             entries.append((meta["started"], folder, meta, size))
         except INVALID:
-            warn(issues, folder, "manifest_mismatch")
-            warn(issues, folder, "evidence_drift")
-            size = inventory_size(folder, issues)
+            if scoped_project is not None:
+                # 只有完整通过 read_meta 的记录才有可用于项目回收的归属。
+                issues.append(dict(id=folder.name, reason="manifest_mismatch"))
+                size = inventory_size(folder, None)
+            else:
+                warn(issues, folder, "manifest_mismatch")
+                warn(issues, folder, "evidence_drift")
+                size = inventory_size(folder, issues)
         used += size
         stats = counts.setdefault(meta["project"], dict(records=0, bytes=0))
         stats["records"] += 1
@@ -366,7 +375,9 @@ def prune(root, hours, cap, need=0, *, issues=None, reserve=0, project=None, dea
 
 def runs_plan(root, project, run_id, expired, *, scoped=False):
     issues: list[dict] = []
-    entries, counts, used, total = usage(root, issues)
+    if scoped:
+        require(project and HASH.fullmatch(project))
+    entries, counts, used, total = usage(root, issues, scoped_project=project if scoped else None)
     now = time.time()
     matches, skipped = [], []
     for started, folder, meta, size in entries:
@@ -386,15 +397,12 @@ def runs_plan(root, project, run_id, expired, *, scoped=False):
             skipped.append(dict(id=folder.name, reason=reason))
         else:
             matches.append(dict(id=folder.name, project=meta["project"], bytes=size, proof=proof))
-    if not scoped:
-        skipped.extend(entry for entry in issues if entry["reason"] != "manifest_mismatch")
+    skipped.extend(entry for entry in issues if scoped or entry["reason"] != "manifest_mismatch")
     plan = dict(area=str(root.parent), project=project, runId=run_id, expired=expired,
                 matches=matches, skipped=skipped, releaseBytes=sum(m["bytes"] for m in matches),
                 projects=counts, usedBytes=used, records=total)
     if scoped:
         plan["projects"] = {project: counts.get(project, dict(records=0, bytes=0))}
-        plan["usedBytes"] = plan["projects"][project]["bytes"]
-        plan["records"] = plan["projects"][project]["records"]
     plan["planId"] = sha(data(plan))
     return plan
 

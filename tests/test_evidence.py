@@ -94,6 +94,50 @@ class Logs(Case):
             c.finish(dict(status="completed"))
             self.assertNotIn(b"SYNTHETIC", self.invoke("show", c.id, "--safe").stdout)
 
+    def test_environment_credentials(self):
+        secret = "SYNTHETIC_ENV_VALUE"
+        labels = ("DB_PASSWORD", "MYSQL_PASSWORD", "API_TOKEN", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY")
+        line = "error: E_TEST " + " ".join(key + "=" + secret for key in labels)
+        script = self.put(f"print({line!r})\n", "emit.py")
+        for flags in (["--sensitive"], []):
+            result = self.diag(*PY, script, opts=flags)
+            self.assertNotIn(secret, str(result))
+            stream = result["views"]["stdout"]
+            for part in ("preview", "firstError", "firstDiagnostic", "rootCause"):
+                self.assertIn("E_TEST", str(stream[part]))
+                self.assertIn("[REDACTED]", str(stream[part]))
+            if flags:
+                self.assertEqual(result["capture"], "disabled")
+                self.assertFalse((self.base / "runs").exists())
+            else:
+                self.assertEqual(result["capture"], "complete")
+                show = ("show", result["id"])
+                self.assertIn(secret.encode(), self.invoke(*show, "--raw").stdout)
+                safe = self.invoke(*show, "--safe").stdout
+                self.assertNotIn(secret.encode(), safe)
+                self.assertEqual(safe.count(b"[REDACTED]"), len(labels))
+                self.assertNotIn(secret.encode(), self.invoke(*show, "--diagnostics").stdout)
+
+    def test_environment_window(self):
+        sentinel = "SYNTHETIC_ENV_VALUE"
+        for key in ("db_password", "App_API_TOKEN", "AWS_SECRET_ACCESS_KEY"):
+            field = key + "='" + sentinel + "'"
+            for cut in range(1, len(field)):
+                raw = "." * (4095-cut) + " " + field + " error: end\n"
+                self.assertNotIn(sentinel, str(view(raw)), (key, cut))
+                self.assertNotIn(sentinel, str(view(field[:cut] + "\r" + field[cut:])), (key, cut))
+            long = ("error: " + key + " " * 200 + "=").ljust(4096) + sentinel + "\nerror: public\n"
+            self.assertNotIn(sentinel, str(view(long)))
+            c = Capture(self.base)
+            c.write("stdout", long.encode())
+            c.finish(dict(status="completed"))
+            safe = self.invoke("show", c.id, "--safe").stdout
+            self.assertNotIn(sentinel.encode(), safe)
+            self.assertIn(b"public", safe)
+        plain = "token=0 tokenizer=ok passwordless=ok mytoken=x AWS_SECRET_ACCESS_KEY_ID=x"
+        self.assertEqual(clean(plain), plain)
+        self.assertEqual(clean("API_TOKEN=0"), "API_TOKEN=[REDACTED]")
+
     def test_no_false_redaction(self):
         from fixture import ROOTS
         for line in (*ROOTS, "token=0", "GET https://localhost:8080/api 200",

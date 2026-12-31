@@ -174,14 +174,31 @@ def status(work):
         return report
 
 
-def head_file(run, revision, path, limit):
-    """只取固定提交里的普通 blob，拒绝路径表达式、符号链接及子模块。"""
-    record = run("ls-tree", "-z", revision, "--", path)
-    if not record:
-        return None
-    spec, _, name = record.rstrip(b"\0").partition(b"\t")
-    if (name.decode() != path or not re.fullmatch(
-            rb"100(?:644|755) blob [a-f0-9]{40}(?:[a-f0-9]{24})?", spec)):
+def head_entries(run, revision, paths):
+    """在固定提交中只保留待查路径。即使有精确命中，也不能忽略另一种大小写。"""
+    wanted = {path.lower() for path in paths}
+    entries: dict[str, list] = {}
+    if not wanted:
+        return entries
+    raw = run("ls-tree", "-r", "-t", "-z", "--full-tree", revision)
+    if raw and not raw.endswith(b"\0"):
+        raise ValueError("HEAD 树记录不完整")
+    for record in raw.split(b"\0"):
+        if not record:
+            continue
+        spec, sep, name = record.partition(b"\t")
+        if not sep or not name:
+            raise ValueError("HEAD 树路径缺失")
+        path = name.decode()
+        key = path.lower()
+        if key in wanted:
+            entries.setdefault(key, []).append((path, spec))
+    return entries
+
+
+def head_file(run, spec, limit):
+    """只取固定提交里的普通 blob，拒绝符号链接、目录及子模块。"""
+    if not re.fullmatch(rb"100(?:644|755) blob [a-f0-9]{40}(?:[a-f0-9]{24})?", spec):
         raise ValueError("HEAD 路径并非唯一普通文件")
     oid = spec.split()[-1].decode("ascii")
     if int(run("cat-file", "-s", oid)) > limit:

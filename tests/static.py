@@ -59,7 +59,7 @@ def main():
         raise ValueError("缺少 HANDOFF.md")
     expected = {
         f"{letter}{n:02}"
-        for letter, last in zip("EPXDALSTCGR", [26, 20, 35, 25, 20, 10, 12, 8, 15, 10, 18], strict=True)
+        for letter, last in zip("EPXDALSTCGR", [26, 20, 35, 25, 20, 10, 12, 8, 16, 12, 19], strict=True)
         for n in range(13 if letter == "A" else 1, last + 1)
     }
     if expected != set(ids) or len(ids) != len(expected):

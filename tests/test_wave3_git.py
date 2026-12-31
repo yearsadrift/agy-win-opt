@@ -33,9 +33,13 @@ class Git(Case):
         self.put(zlib.compress(raw), self.gitdir / "objects" / oid[:2] / oid[2:])
         return oid
 
-    def seed(self):
+    def seed(self, *, conflict=False):
         blob = self.obj("blob", self.file.read_bytes())
-        tree = self.obj("tree", b"100644 " + self.file.name.encode() + b"\0" + bytes.fromhex(blob))
+        names = [self.file.name]
+        if conflict:
+            names.insert(0, self.file.name.upper())
+        tree = self.obj("tree", b"".join(b"100644 " + name.encode() + b"\0" + bytes.fromhex(blob)
+                                         for name in names))
         who = "Test <test@example.invalid> 1700000000 +0000"
         oid = self.obj("commit", f"tree {tree}\nauthor {who}\ncommitter {who}\n\nfixture\n".encode())
         self.put(oid + "\n", self.gitdir / "refs/heads/main")
@@ -154,3 +158,22 @@ class Git(Case):
         report = json.loads(self.invoke("verify-change", "--head", self.file.name, rc=1).stdout)
         self.assertEqual({row["code"] for row in report["issues"]},
                          {"unexpected_file", "bom_changed", "newline_changed"})
+
+    def test_G11_explicit_case(self):
+        self.seed()
+        self.assertFalse(self.status()["unstaged"])
+        args = ("verify-change", "--head", self.file.name.upper())
+        row = json.loads(self.invoke(*args).stdout)["files"][0]
+        self.assertEqual(row["beforeSha256"], hashlib.sha256(self.file.read_bytes()).hexdigest())
+        self.assertFalse(row["changed"])
+        self.git("update-index", "--assume-unchanged", "--", self.file.name)
+        self.file.write_bytes(b"\xef\xbb\xbfnew\r\n")
+        report = json.loads(self.invoke(*args, rc=1).stdout)
+        self.assertTrue(report["files"][0]["changed"])
+        self.assertEqual({x["code"] for x in report["issues"]}, {"bom_changed", "newline_changed"})
+
+    def test_G12_case_conflict(self):
+        self.seed(conflict=True)
+        for path in (self.file.name, self.file.name.title()):
+            result = self.invoke("verify-change", "--head", path, rc=1)
+            self.assertIn("ambiguous_head_path", {x["code"] for x in json.loads(result.stdout)["issues"]})

@@ -49,6 +49,11 @@ def decode(raw, encoding):
                       else kinds[0] if kinds else "none", terminal=nl["terminal"])
 
 
+def newline_changed(before, after):
+    # 单行原文没有可沿用的行分隔符。首次分行允许一种风格，末尾换行另行检查。
+    return before != after and not (before == "none" and after in ("lf", "crlf"))
+
+
 def invalid_number(value):
     raise ValueError("JSON 非有限数")
 
@@ -114,7 +119,7 @@ def verify(args):
         reported = set()
         targets = dict(allowed)
         if args.head or args.baseline == "HEAD":
-            from .git_status import head_file, query, repository
+            from .git_status import head_entries, head_file, query, repository
             run = stack.enter_context(repository(args.work))
             state = query(run, args.work)
             revision = state["head"]
@@ -135,6 +140,7 @@ def verify(args):
                             renamed.add(origin.lower())
                     if group == "conflicted":
                         issues.append(dict(path=item["path"], code="unresolved_conflict"))
+            entries = head_entries(run, revision, (origins.get(k, p) for k, p in targets.items()))
         elif args.baseline is not None:
             previous = baseline(args, project)
             for key, old in previous.items():
@@ -156,12 +162,15 @@ def verify(args):
 
             if revision:
                 try:
-                    source = origins.get(key, path)
-                    if source != path:
-                        row["originalPath"] = source
-                    orig = head_file(run, revision, source, LIMIT)
-                    if orig is not None:
-                        _, old = decode(orig, args.encoding)
+                    matches = entries.get(origins.get(key, path).lower(), [])
+                    if len(matches) > 1:
+                        issue("ambiguous_head_path")
+                        continue
+                    if matches:
+                        source, spec = matches[0]
+                        if source != path:
+                            row["originalPath"] = source
+                        _, old = decode(head_file(run, spec, LIMIT), args.encoding)
                 except (ValueError, OSError):
                     issue("invalid_head_file")
                     continue
@@ -188,7 +197,9 @@ def verify(args):
                 if contract["newline"] == "mixed":
                     issue("mixed_newlines")
                 if old:
-                    for field in ("encoding", "newline", "terminal"):
+                    if newline_changed(old["newline"], contract["newline"]):
+                        issue("newline_changed", expected=old["newline"], actual=contract["newline"])
+                    for field in ("encoding", "terminal"):
                         if old[field] != contract[field]:
                             issue(field + "_changed", expected=old[field], actual=contract[field])
                 try:

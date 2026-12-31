@@ -263,3 +263,22 @@ class Changes(Workspace):
         self.verify("--encoding", "utf-8", "f")
         self.target.write_bytes(b"a\r\nb\n")
         self.assertEqual(self.verify("f", rc=1)["issues"][0]["code"], "mixed_newlines")
+
+    def test_C16_first_separator(self):
+        self.target.write_bytes(b"old")
+        baseline = self.snapshot("f")
+        marker = "\\ No newline at end of file\n"
+        for sep in ("\n", "\r\n"):
+            body = "@@ -1 +1,2 @@\n-old\n" + marker + "+first" + sep + "+last" + sep
+            self.target.write_bytes(b"old")
+            prediction = self.check(diff("f", body + marker), rc=0)["files"][0]["after"]
+            self.assertEqual(self.check(diff("f", body))["issues"][0]["code"], "terminal_changed")
+            self.target.write_bytes(("first" + sep + "last").encode())
+            row = self.verify("--baseline", baseline, "f")["files"][0]
+            self.assertEqual(row["sha256"], prediction["sha256"])
+            self.target.write_bytes(("first" + sep + "last" + sep).encode())
+            issues = self.verify("--baseline", baseline, "f", rc=1)["issues"]
+            self.assertEqual([i["code"] for i in issues], ["terminal_changed"])
+        self.target.write_bytes(b"first\rlast")
+        self.assertEqual(self.verify("--baseline", baseline, "f", rc=1)["issues"][0]["code"],
+                         "newline_changed")

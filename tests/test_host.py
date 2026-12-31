@@ -174,9 +174,14 @@ class HostDeployment(Case):
         )
         self.assertEqual(sample.returncode, 0, sample.stderr)
         self.assertTrue((build.parent / "once").is_file())
-        first, meta = map(json.loads, sample.stdout.splitlines())
-        self.assertEqual(first["id"], meta["id"])
-        self.assertEqual(meta["capture"], "complete")
+        first = json.loads(sample.stdout)
+        self.assertEqual(first["exitCode"], sample.returncode)
+        self.assertRegex(first["id"], r"^[0-9a-f]{32}$")
+        self.assertEqual(first["capture"], "complete")
+        show = ("--workspace", build.parent, "show", first["id"])
+        report = json.loads(self.invoke(*show, "--diagnostics").stdout)
+        self.assertEqual(report["id"], first["id"])
+        self.assertEqual(self.invoke(*show, "--safe").stdout.strip(), b"ok")
         ids = {}
         for name in ("项目 A", "项目 B"):
             root = self.put(name, name + "/输入[1].txt").parent
