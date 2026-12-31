@@ -65,7 +65,7 @@
 
 | 核心模块 | 设计与护栏 |
 | --- | --- |
-| **极简常驻规则** (`antigravity/rules/agy-windows.md`) | 仅 **410 字节**（静态估 `159 tok`，实测首轮增量 `+300 tok/轮`），精准覆盖 `-LiteralPath`、`rg` 显式路径、保留编码换行、补读不重跑，无废话。 |
+| **极简常驻规则** (`antigravity/rules/agy-windows.md`) | 仅 **410 字节**（静态估 `159/160 tok`，含技能发现元数据常驻 `239/300 tok`，阶段 4 实测首步规则增量约 `+200 tok`），精准覆盖 `-LiteralPath`、`rg` 显式路径、保留编码换行、补读不重跑，无废话。 |
 | **按需专项技能** (`antigravity/skills/agy-windows/`) | 仅在触发或手动调用 `/agy-windows` 时加载，配套 6 份按问题分流的参考卡片（编码 / 原生执行 / 诊断 / 结构化数据 / Git-NTFS / WSL）。 |
 | **高护栏执行器** (`agywin.py`) | 纯 Python 3.14 标准库（`-I -B -S -X utf8`）：支持 `inspect`（含 `--path-info`）/ `read` / `run`（含 `--sensitive`/`--redact-strict`/`--pipeline-json`）/ `show`（含 `--diagnostics`/`--around-error`/`--safe`）/ `runs`（`list`/`gc`）/ `git-status` / `patch --check` / `verify-change` / `doctor`；schema 3 分块 gzip 压缩存证（-98%+）并兼读 schema 2。 |
 | **Win32 进程树护栏** | 原生 `_winapi` + `ctypes` + `STARTUPINFOEX`（`JOB_LIST` / `HANDLE_LIST`），创建即入 Job Object；`--timeout` / `--idle` 触发时连同孙进程彻底终止并报告 `terminationConfirmed`。 |
@@ -83,21 +83,21 @@
 | **1 GiB 日志** (`no-store` / `store`) | **258.74 MiB/s** (`3.96s`) / **148.76 MiB/s** (`6.88s`) | **25.7 MiB** / **32.0 MiB** | **99.9999%** (`1 GiB → 973 B / 1.1 KB`) | Python / Rust / TS / Go / .NET / Java **6/6** 根因完整命中 |
 | **100 MiB 日志** (`no-store` / `store`) | **176.67 MiB/s** (`0.57s`) / **109.76 MiB/s** (`0.91s`) | **24.2 MiB** / **31.0 MiB** | **99.999%** (`100 MiB → 1.0 KB / 1.2 KB`) | 6/6 根因命中，退出码透传 |
 | **32 MiB 变体日志** (`varied`, 加固后) | **58.87 MiB/s** / **47.74 MiB/s** | **25.3 MiB** / **32.5 MiB** | **99.98%** | 逐行变动任务 ID 依然保真 |
-| **20.97 MiB 超大日志** (>16 MiB 对比) | `1.73s` 流式完成，输出 `2,431 B` | 有界流式处理 | **99.9884%** | 旧版 `agy-distill.exe` 在 >16 MiB 触发旁路（0% 压缩） |
+| **32 MiB 日志 schema 3 落盘** (`log` / `varied`) | **56.69 MiB/s** / **56.13 MiB/s** | **≤ 31.7 MiB** | **落盘缩减 98.28% / 97.82%** | 分块 gzip 无损落盘 + 496 B 稀疏索引，6/6 根因完整命中 |
 | **30s 孙进程超时清理** (`--timeout 2`) | 准时返回退出码 `124` | — | — | `terminationConfirmed=true`，孙进程确认死亡 |
 | **最新离线验收矩阵** (`v0.3.1`, `tests/suite.py`) | `689.82s` 独立复跑 | — | — | **318 / 318 通过**（0 fail / 0 error / 0 skip），Ruff、mypy（27 模块）与 `stage4_verify`（8/8）全绿 |
 
-### 2. 真实 `agy 1.6.5` 50 次配对消融（vs 裸基线 & 旧版 `agy-cli-opt v0.2.6`）
+### 2. W2-C / W2-H 38 次在线单变量配对消融（`v0.2.1` · `Gemini Helium (High)`）
 
-> 固定 `agy.exe 1.6.5` + `gemini-4-hydrogen-low --effort low --no-server`，5 组单变量 × 5 类场景 × 2 轮 = 50 次独立新会话，详见 [消融实验归档](docs/archive/ablation-old-vs-new.md) 与 [阶段 4 实测报告](docs/stage4-eval.md)。
+> 固定 `agy.exe 1.6.5` + `Gemini Helium (High)`（`--effort high --no-server`），2 次隔离预检 + 3 组规则单变量 × 6 类场景（含 `SensitiveLog` 敏感日志负例）× 2 轮 = **38 次独立新会话**，详见 [W2-C / W2-H 在线消融](docs/archive/ablation-w2c-w2h.md) 与 [脱敏逐次指标](benchmarks/reports/w2c-w2h.json)。
 
-| 实验组 | Success@1 | 总墙钟 | 首轮常驻增量 (中位) | `Control` (`rg` 挂起) | 宿主全局侵入 |
-| --- | ---: | ---: | ---: | --- | --- |
-| `A0_Bare`（裸基线） | 8 / 10 | 242.34 s | `+0 tok` | `0/2`（两轮均挂起超时） | 无 |
-| `A1_OldFull`（旧版 v0.2.6 完整） | 10 / 10 | 172.00 s | `+1,165 tok` | `2/2` | 改 5 项 HKCU 环境变量 + `$PROFILE` + `.gitconfig` + PATH |
-| `A2_OldNoEnv`（旧版去 5 项 HKCU 变量） | 10 / 10 | 160.87 s | `+1,180 tok` | `2/2` | 证实 5 项全局环境变量移除后**零退化且更快** |
-| `A3_NewRule`（新版 410 B 常驻规则） | **10 / 10** | **171.49 s** | **`+300 tok` (-74%)** | **`2/2`** | **零全局修改** |
-| `A4_NewFull`（新版规则 + 按需技能 + `agywin`） | **10 / 10** | **183.45 s** | **`+412 tok` (-64%)** | **`2/2`** | **零全局修改 + 完整流式/双流/Job 护栏** |
+| 单变量规则组 | 全部 6 场景 `Success@1` | 经典 5 场景 | `SensitiveLog`（敏感红线） | 首轮配对差 (vs `R0`) | 专项读 Skill (`Control` 误读) | 结论 |
+| --- | ---: | ---: | --- | ---: | --- | --- |
+| `R0_Baseline`（现行 410 B 规则） | **12 / 12** | **10 / 10** | **2 / 2**（2/2 走 `--sensitive`，零落盘零泄露） | **`+0 tok`** | **`10/10`（`0/2`）** | **冻结现行常驻规则** |
+| `R1_OneHop`（规则直写 `d.ps1`） | 10 / 12 | 10 / 10 | `0 / 2`（安全过但手写过滤丢现场） | `+36.0 tok` | `10/10`（`0/2`） | `d.ps1` 0/12 未调用，不进常驻规则 |
+| `R2_Trimmed`（删去诊断引导句） | 11 / 12 | 10 / 10 | `1 / 2`（手写脚本误匹噪声） | `-2.5 tok` | `10/10`（`0/2`） | 省幅极小但敏感根因退化，保留原句 |
+
+> 另见 [阶段 4 真实 `agy` 50 次集成实测](docs/stage4-eval.md)（`B0` 裸基线至 `B5` 完整集成，48/50 首次成功、专项 40/40）：定位到无路径 `rg` 检索挂起超时问题，实测规则 + 技能常驻首步增量约 `+250–290 tok`，并推动固化 410 B 常驻规则与按需 Skill 敏感/补读指引。
 
 ---
 
@@ -284,7 +284,7 @@ agy-win-opt/
     ├── acceptance.md                # 离线门禁矩阵与测试方法
     ├── stage4-eval.md               # 50 次真实 agy 实测与 A01–A12
     ├── baseline.md                  # 初始宿主环境基线
-    └── archive/                     # 新旧版本消融归档、变更记录与接力归档
+    └── archive/                     # 在线消融归档、变更记录与接力归档
 ```
 
 | 专题文档 | 内容简介 |
@@ -295,7 +295,7 @@ agy-win-opt/
 | [验收与测试矩阵](docs/acceptance.md) | 318 项测试分组（E/P/X/D/A/L/S + 宿主适配器）与微基准说明 |
 | [50 次真实评测](docs/stage4-eval.md) | 阶段 4 真实 `agy` 评测全记录与文案收敛证据 |
 | [W2-C / W2-H 在线消融](docs/archive/ablation-w2c-w2h.md) | v0.2.1 · 2 次预检与 36 次配对评分，含敏感日志安全、根因与单次执行指标 |
-| [新旧消融实验归档](docs/archive/ablation-old-vs-new.md) | `agy-cli-opt v0.2.6` vs `agy-win-opt v0.1.0` 单变量消融与护栏对比 |
+| [变更归档](docs/archive/CHANGELOG.md) | v0.1.0 ~ v0.3.1 完整版本迭代、离线门禁与真机事务升级记录 |
 | [交接基线](HANDOFF.md) | 当前生产发行指纹、门禁证据与架构红线 |
 
 ---

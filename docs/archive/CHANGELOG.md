@@ -57,14 +57,6 @@
   - 真机由 v0.1.0（事务 `c48cbee59d8643c5a27b95d231d4d090`）经 `Plan -HostTarget`（`planId=58a126928f4986d0d97af7e1ce57a0d9ceff2d1ee6c847d8cc2eb8ec76c77abb`，29 项增量变更）原子升级至 v0.1.1（新活动事务 `18fd76b4d9174f5d9a3f844247ced1e3`），`Verify` 与完整 `Doctor` 均为 `PASS / ACTIVE`（`installedSha256 == sourceSha256`）。
   - 外部中文方括号目录跨项目冒烟验证通过：`doctor`、`run --mode diagnostic`、`show --safe`、`show --safe --raw`（rc `125`）及 `RunsPlan/RunsPrune` 定向清理均通过，复验宿主 `Verify` 保持 `PASS / ACTIVE` 且幂等 `Plan` 零变更。
 
-## 2026-12-29 · 新旧版本配对消融验证（只读评估）
-
-- **实验范围**：在用户明确解除旧项目只读禁令后，执行 `agy-cli-opt v0.2.6` vs `agy-win-opt v0.1.0`（阶段 4.5+5）5 组单变量 × 5 场景 × 2 轮共 50 次真实 `agy 1.6.5` 配对实测（`gemini-4-hydrogen-low --effort low --no-server`，`integrationScope=home`）与 6 项离线微基准/故障护栏对比；全程只读，发行源码、指纹与宿主生产态零改动。详表见[消融归档](ablation-old-vs-new.md)。
-- **核心结论**：
-  - 证伪旧版 5 项全局 HKCU 环境变量（`A1_OldFull` vs `A2_OldNoEnv` 同为 10/10，移除后更快更省：`160.87s / 440.3k` vs `172.00s / 494.6k` 总提示量）。
-  - 验证新版常驻税直降 64%–74%（首轮增量 `+300/+412` vs 旧版 `+1,165` tokens/轮），彻底消除裸基线 `Control` 2/2 `rg` 挂起，且在 `20.97 MiB`（>16 MiB）超大日志、双流 JSON 隔离与 Win32 Job 孙进程超时清理护栏上完胜旧版 `agy-distill.exe`。
-  - 暴露新版唯一短板：阶段 4.5 文案下自然读取 `agy-windows` 仍 `0/8`、自然调用 `agywin.py` `0/10`，而旧版凭 1 跳直调在 `BigLog` 达 `4/4`（单命令 `2,826 B`、`11.6–13.2s`）。维持当前生产态不回退，后续可按需评估无全局污染的 1 跳入口融合或进一步精简规则。
-
 ## 2026-12-29 · 阶段 5 独立复核、真机实装与回滚演练收口
 
 - **独立离线门禁与抽审**：在 `D:\Agent\agy-win-opt` 独立复跑 `tests/static.py`、隔离 `ruff`、隔离 `mypy`（13 模块）、`tests/suite.py --report`（**156/156** 通过，`221.65 s`，0 fail / 0 error / 0 skip）与 `benchmarks/stage4_verify.py`（**8/8** 通过），抽审 `manage.py`/`targets.py`/`common.py`/`store.py`/`doctor.py` 及管理脚本确认无回归。发行指纹维持 `041b758f55f57aa4dd78ef86df076edd3d12d18763ef1f1f467e65c1a5a1aadb`。

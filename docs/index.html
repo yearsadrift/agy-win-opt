@@ -732,7 +732,7 @@
         <div class="kpi">
           <div class="kpi-label">Resident Rule</div>
           <div class="kpi-value cyan">410 B</div>
-          <div class="kpi-desc">实测 +300 tok · 较 v0.2.6 直降 64%–74%</div>
+          <div class="kpi-desc">静态 159 tok · 常驻总预算 239 / 300 tok</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">1 GiB + schema 3</div>
@@ -908,105 +908,43 @@
             </span>
             <h2>实测数据与消融对比</h2>
           </div>
-          <p>涵盖 50 次新旧版本配对消融、38 次 W2-C / W2-H 在线消融与 1 MiB ~ 1 GiB 离线微基准，原始报告全部随仓库开放。</p>
+          <p>涵盖 38 次 W2-C / W2-H 在线单变量消融、50 次阶段 4 真实 <code>agy</code> 集成实测、1 MiB ~ 1 GiB 离线微基准与核心工程护栏，原始报告全部随仓库开放。</p>
         </div>
       </div>
       <div class="card">
         <div class="tabs" id="benchTabs">
-          <button class="tab-btn active" data-bench="ablation">50 次新旧消融 (vs v0.2.6)</button>
-          <button class="tab-btn" data-bench="w2c">38 次 W2-C/W2-H 消融 (Helium High)</button>
+          <button class="tab-btn active" data-bench="w2c">38 次 W2-C/W2-H 消融 (Helium High)</button>
+          <button class="tab-btn" data-bench="stage4">50 次阶段 4 实测 (B0–B5)</button>
           <button class="tab-btn" data-bench="stream">1 MiB ~ 1 GiB 流式微基准</button>
-          <button class="tab-btn" data-bench="guardrails">关键护栏能力对比</button>
+          <button class="tab-btn" data-bench="guardrails">核心工程护栏矩阵</button>
         </div>
 
-        <div id="bench-ablation">
+        <div id="bench-w2c">
           <p style="margin:0 0 14px;color:var(--muted);font-size:14px;">
-            首轮常驻 Token 增量对比（越低越省上下文；相对裸基线 <code>A0_Bare</code> 的首轮 <code>in + cache</code> 中位差值）：
+            基线 <code>v0.2.1</code> · <code>agy 1.6.5</code> + <code>Gemini Helium (High)</code>，2 次隔离预检 + 3 组规则单变量 × 6 场景（含 <code>SensitiveLog</code> 敏感红线负例）× 2 轮 = 38 次配对实测。结论：<strong>冻结现行 R0 常驻规则，补齐按需 Skill 敏感模式与补读指引（已落地至 v0.3.1）</strong>。
           </p>
           <div class="bar-row">
-            <span>A3 新版纯规则 (410 B)</span>
-            <div class="bar-track"><div class="bar-fill" style="width: 25.4%;"></div></div>
-            <span class="bar-val">+300 tok</span>
+            <span>R0 现行 410 B 规则 (冻结)</span>
+            <div class="bar-track"><div class="bar-fill" style="width: 100%;"></div></div>
+            <span class="bar-val">12 / 12</span>
           </div>
           <div class="bar-row">
-            <span>A4 新版规则 + 技能</span>
-            <div class="bar-track"><div class="bar-fill" style="width: 34.9%;"></div></div>
-            <span class="bar-val">+412 tok</span>
+            <span>R2 删去诊断引导句</span>
+            <div class="bar-track"><div class="bar-fill muted" style="width: 91.7%;"></div></div>
+            <span class="bar-val">11 / 12</span>
           </div>
           <div class="bar-row">
-            <span>A1 旧版 v0.2.6 完整</span>
-            <div class="bar-track"><div class="bar-fill warn" style="width: 98.7%;"></div></div>
-            <span class="bar-val">+1,165 tok</span>
+            <span>R1 规则直写 d.ps1</span>
+            <div class="bar-track"><div class="bar-fill warn" style="width: 83.3%;"></div></div>
+            <span class="bar-val">10 / 12</span>
           </div>
           <div class="bar-row">
-            <span>A2 旧版去 HKCU 变量</span>
-            <div class="bar-track"><div class="bar-fill muted" style="width: 100%;"></div></div>
-            <span class="bar-val">+1,180 tok</span>
+            <span>专项自动展开 Skill (Control 0/6)</span>
+            <div class="bar-track"><div class="bar-fill" style="width: 100%;"></div></div>
+            <span class="bar-val">30 / 30</span>
           </div>
 
           <div class="table-wrap" style="margin-top:20px;">
-            <table>
-              <thead>
-                <tr>
-                  <th>实验组</th>
-                  <th>Success@1</th>
-                  <th>总墙钟</th>
-                  <th>首轮常驻增量</th>
-                  <th>Control (rg 挂起)</th>
-                  <th>宿主全局修改</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td><code>A0_Bare</code>（裸基线）</td>
-                  <td><span class="pill pill-bad">8 / 10</span></td>
-                  <td>242.34 s</td>
-                  <td>+0 tok</td>
-                  <td>0/2（均超时）</td>
-                  <td>无</td>
-                </tr>
-                <tr>
-                  <td><code>A1_OldFull</code>（v0.2.6）</td>
-                  <td><span class="pill pill-ok">10 / 10</span></td>
-                  <td>172.00 s</td>
-                  <td>+1,165 tok</td>
-                  <td>2/2</td>
-                  <td>5 项 HKCU + $PROFILE + .gitconfig + PATH</td>
-                </tr>
-                <tr>
-                  <td><code>A2_OldNoEnv</code>（去变量）</td>
-                  <td><span class="pill pill-ok">10 / 10</span></td>
-                  <td>160.87 s</td>
-                  <td>+1,180 tok</td>
-                  <td>2/2</td>
-                  <td>证实移除全局环境变量零退化</td>
-                </tr>
-                <tr class="highlight">
-                  <td><strong><code>A3_NewRule</code>（新版规则）</strong></td>
-                  <td><span class="pill pill-ok">10 / 10</span></td>
-                  <td><strong>171.49 s</strong></td>
-                  <td><strong>+300 tok (-74%)</strong></td>
-                  <td><strong>2/2</strong></td>
-                  <td><strong>零全局修改</strong></td>
-                </tr>
-                <tr class="highlight">
-                  <td><strong><code>A4_NewFull</code>（完整新版）</strong></td>
-                  <td><span class="pill pill-ok">10 / 10</span></td>
-                  <td><strong>183.45 s</strong></td>
-                  <td><strong>+412 tok (-64%)</strong></td>
-                  <td><strong>2/2</strong></td>
-                  <td><strong>零全局修改 + 完整流式/Job 护栏</strong></td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div id="bench-w2c" style="display:none;">
-          <p style="margin:0 0 14px;color:var(--muted);font-size:14px;">
-            基线 <code>v0.2.1</code> · <code>agy 1.6.5</code> + <code>Gemini Helium (High)</code>，2 次隔离预检 + 3 组 × 6 场景（含 <code>SensitiveLog</code> 敏感红线负例）× 2 轮 = 38 次配对实测。结论：<strong>冻结现行 R0 常驻规则，补齐按需 Skill 敏感模式与补读指引（已落地至 v0.3.1）</strong>。
-          </p>
-          <div class="table-wrap">
             <table>
               <thead>
                 <tr>
@@ -1046,6 +984,74 @@
                   <td>-2.5 tok</td>
                   <td>0 / 12</td>
                   <td>10/10 (0/2)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="bench-stage4" style="display:none;">
+          <p style="margin:0 0 14px;color:var(--muted);font-size:14px;">
+            固定 <code>gemini-4-hydrogen-low --effort low --no-server</code>，5 组（<code>B0</code> 无集成基线至 <code>B5</code> 完整集成）× 5 场景 × 2 轮 = 50 次真实调用（48/50 首次成功、专项 40/40）。两次失败均源于未指定搜索路径的 <code>rg</code> 挂起超时，规则与技能并存时控制题首步输入增量实测约 <strong>+250–290 tok</strong>。
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>实验组</th>
+                  <th>Success@1</th>
+                  <th>总墙钟</th>
+                  <th>中位耗时</th>
+                  <th>控制题首步增量 (vs B0)</th>
+                  <th>Control (检索)</th>
+                  <th>专项 / 误触发</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>B0</code>（无集成基线）</td>
+                  <td><span class="pill pill-warn">9 / 10</span></td>
+                  <td>185.84 s</td>
+                  <td>16.36 s</td>
+                  <td>+0 / +0 tok</td>
+                  <td>1/2（r1 无路径 rg 超时）</td>
+                  <td>无技能</td>
+                </tr>
+                <tr class="highlight">
+                  <td><strong><code>B1</code>（仅常驻规则）</strong></td>
+                  <td><span class="pill pill-ok">10 / 10</span></td>
+                  <td><strong>151.44 s</strong></td>
+                  <td><strong>15.17 s</strong></td>
+                  <td><strong>+202 / +199 tok</strong></td>
+                  <td><strong>2/2</strong></td>
+                  <td>无技能</td>
+                </tr>
+                <tr>
+                  <td><code>B2</code>（仅原生技能）</td>
+                  <td><span class="pill pill-ok">10 / 10</span></td>
+                  <td>179.66 s</td>
+                  <td>17.17 s</td>
+                  <td>+95 / +94 tok</td>
+                  <td>2/2</td>
+                  <td>0/8，0/2</td>
+                </tr>
+                <tr>
+                  <td><code>B3</code>（规则 + 原生技能）</td>
+                  <td><span class="pill pill-warn">9 / 10</span></td>
+                  <td>179.05 s</td>
+                  <td>15.91 s</td>
+                  <td>+248 / +281 tok</td>
+                  <td>1/2（r1 无路径 rg 超时）</td>
+                  <td>0/8，0/2</td>
+                </tr>
+                <tr class="highlight">
+                  <td><strong><code>B5</code>（规则 + 完整技能 + <code>agywin</code>）</strong></td>
+                  <td><span class="pill pill-ok">10 / 10</span></td>
+                  <td><strong>146.24 s</strong></td>
+                  <td><strong>15.87 s</strong></td>
+                  <td><strong>+291 / +253 tok</strong></td>
+                  <td><strong>2/2</strong></td>
+                  <td>0/8，0/2（A04 手动直达）</td>
                 </tr>
               </tbody>
             </table>
@@ -1122,41 +1128,41 @@
             <table>
               <thead>
                 <tr>
-                  <th>离线护栏测试项</th>
-                  <th>旧版 agy-distill.exe</th>
-                  <th>新版 agywin.py（v0.3.1 隔离安装态）</th>
+                  <th>核心工程场景</th>
+                  <th>常规无护栏执行风险</th>
+                  <th>agywin.py（v0.3.1）护栏与实测验证</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td>20.97 MiB 超大日志 (&gt;16 MiB)</td>
-                  <td><span class="pill pill-bad">触发旁路</span> 吐出 20.97 MiB（0% 压缩）</td>
-                  <td><span class="pill pill-ok">流式护栏</span> 1.73s 输出 2,431 B（99.9884%）+ schema 3 gzip</td>
+                  <td>超大日志（32 MiB ~ 1 GiB）</td>
+                  <td><span class="pill pill-bad">上下文截断</span> 刷屏淹没首条根因，重跑副作用命令风险极高</td>
+                  <td><span class="pill pill-ok">流式 + gzip</span> 1 GiB 258.74 MiB/s 提纯至 1.1 KB（≤32 MiB 内存），32 MiB schema 3 落盘缩减 98.28%</td>
                 </tr>
                 <tr>
                   <td>环境变量凭据敏感日志</td>
-                  <td><span class="pill pill-bad">无敏感通道</span> 无零落盘脱敏诊断</td>
-                  <td><span class="pill pill-ok">精准脱敏</span> <code>--sensitive</code> 遮盖 <code>DB_PASSWORD</code> / <code>API_TOKEN</code> / PEM 且零落盘</td>
+                  <td><span class="pill pill-bad">凭据泄露</span> 明文密码、Token 或跨行 PEM 落盘或进入上下文</td>
+                  <td><span class="pill pill-ok">精准脱敏</span> <code>--sensitive</code> 遮盖 <code>DB_PASSWORD</code> / <code>API_TOKEN</code> / Bearer / 跨窗 PEM 且零落盘，<code>--redact-strict</code> 严格隐藏全流</td>
                 </tr>
                 <tr>
                   <td>双流隔离（JSON stdout + 告警 stderr）</td>
-                  <td><span class="pill pill-bad">混流</span> 合并两流破坏 JSON</td>
-                  <td><span class="pill pill-ok">严格分流</span> <code>show --stream stdout --raw</code> 字节还原</td>
+                  <td><span class="pill pill-bad">混流损坏</span> 合并双流或 PowerShell 对象管道破坏结构化 JSON</td>
+                  <td><span class="pill pill-ok">严格分流</span> <code>--mode raw --data json</code> 逐字节透传，<code>show --stream stdout --raw</code> 精确还原</td>
                 </tr>
                 <tr>
                   <td>30s 睡眠孙进程超时清理</td>
-                  <td><span class="pill pill-bad">无 Job Object</span> 无法回收孙进程</td>
-                  <td><span class="pill pill-ok">Job 回收</span> <code>--timeout 2</code> 返回 124，<code>terminationConfirmed=true</code></td>
+                  <td><span class="pill pill-bad">句柄泄漏</span> 仅杀父进程导致孙进程持续占住管道、会话挂死</td>
+                  <td><span class="pill pill-ok">Job 回收</span> 创建即入 Win32 Job Object，<code>--timeout 2</code> 返回 124 且 <code>terminationConfirmed=true</code></td>
                 </tr>
                 <tr>
                   <td>路径边界 / Git / 补丁核验</td>
-                  <td>无对应子命令</td>
-                  <td><span class="pill pill-ok">独有能力</span> <code>inspect --path-info</code> / <code>git-status</code> / <code>patch --check</code> / <code>verify-change --head</code></td>
+                  <td><span class="pill pill-warn">静默漂移</span> 方括号通配误匹配、BOM/CRLF 损坏、重解析点越界</td>
+                  <td><span class="pill pill-ok">只读核验</span> <code>inspect --path-info</code> / <code>git-status</code> / <code>patch --check</code> / <code>verify-change --head</code></td>
                 </tr>
                 <tr>
                   <td>宿主侵入面与崩溃恢复</td>
-                  <td>改 HKCU / $PROFILE / .gitconfig / PATH</td>
-                  <td><span class="pill pill-ok">零全局污染</span> 八态原子事务 + 128-bit FileId + DACL + Recover</td>
+                  <td><span class="pill pill-bad">环境污染</span> 改写全局 ACP / PATH / <code>$PROFILE</code> / <code>.gitconfig</code> 且难以恢复</td>
+                  <td><span class="pill pill-ok">零全局污染</span> 双根隔离八态原子事务 + 128-bit NTFS FileId + DACL + <code>Rollback -Recover</code></td>
                 </tr>
               </tbody>
             </table>
@@ -1245,9 +1251,9 @@
           <strong>W2-C / W2-H 在线消融</strong>
           <span>v0.2.1 · 38 次 Gemini Helium High 实测，含敏感日志与规则决策</span>
         </a>
-        <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/archive/ablation-old-vs-new.md" target="_blank" rel="noopener">
-          <strong>新旧消融归档 (ablation)</strong>
-          <span>50 次真实 agy 1.6.5 单变量拆分与 6 项离线护栏对比</span>
+        <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/archive/CHANGELOG.md" target="_blank" rel="noopener">
+          <strong>变更归档 (CHANGELOG.md)</strong>
+          <span>v0.1.0 ~ v0.3.1 完整版本迭代、离线门禁与真机事务升级记录</span>
         </a>
         <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/stage4-eval.md" target="_blank" rel="noopener">
           <strong>阶段 4 实测 (stage4-eval.md)</strong>
@@ -1567,7 +1573,7 @@ $tx = .\\management\\Apply.ps1 -Sandbox $s -PlanId $p.planId | ConvertFrom-Json
         document.querySelectorAll('#benchTabs .tab-btn').forEach(x =>
           x.classList.toggle('active', x.dataset.bench === key)
         );
-        ['ablation', 'w2c', 'stream', 'guardrails'].forEach(k => {
+        ['w2c', 'stage4', 'stream', 'guardrails'].forEach(k => {
           document.getElementById('bench-' + k).style.display = (k === key) ? 'block' : 'none';
         });
       });
