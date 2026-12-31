@@ -1,5 +1,7 @@
 # 验收与实验方法
 
+[W2-C / W2-H 在线配对消融](archive/ablation-w2c-w2h.md)以 v0.2.1 为基线，含 2 次预检、36 次评分和[脱敏逐次指标](../benchmarks/reports/w2c-w2h.json)。
+
 ## 离线测试矩阵
 
 [验收记录](../benchmarks/reports/acceptance.json) 保存每个用例名称、失败、跳过和版本摘要。阶段内的辅助程序、规则和配置使用同一版本指纹，文档和基准脚本不参与发行版哈希。

@@ -4,10 +4,10 @@
 
 <p>
   <a href="https://yearsadrift.github.io/agy-win-opt/"><img src="https://img.shields.io/badge/Docs_%26_Showcase-GitHub_Pages-38bdf8?style=for-the-badge&logo=githubpages&logoColor=white" alt="GitHub Pages" /></a>
-  <img src="https://img.shields.io/badge/Version-v0.2.0-6366f1?style=for-the-badge" alt="Version v0.2.0" />
+  <img src="https://img.shields.io/badge/Version-v0.3.0-6366f1?style=for-the-badge" alt="Version v0.3.0" />
   <img src="https://img.shields.io/badge/Platform-Windows_11_%2B_pwsh_7.4%2B-0284c7?style=for-the-badge&logo=powershell&logoColor=white" alt="Windows 11 + pwsh 7.4+" />
   <img src="https://img.shields.io/badge/Python-3.14_(0_Deps)-10b981?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.14 0 Deps" />
-  <img src="https://img.shields.io/badge/Offline_Tests-218%2F218_Pass-22c55e?style=for-the-badge" alt="218/218 Tests Pass" />
+  <img src="https://img.shields.io/badge/Offline_Tests-312%2F312_Pass-22c55e?style=for-the-badge" alt="312/312 Tests Pass" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-f59e0b?style=for-the-badge" alt="MIT License" /></a>
 </p>
 
@@ -244,7 +244,7 @@ agy-win-opt/
 │   └── skills/agy-windows/          # 按需技能模板 + 6 份专题参考卡片
 ├── config/                          # 默认阈值、工具白名单、语义退出码、受管清单
 ├── management/                      # Plan / Apply / Verify / Doctor / Rollback / Uninstall / HumanUtf8
-├── tests/                           # 静态检查 + 156 项离线验收套件（含真实 os._exit 崩溃恢复）
+├── tests/                           # 静态检查 + 312 项离线验收套件（含真实 os._exit 崩溃恢复）
 ├── benchmarks/                      # 微基准、基线探针、阶段 4 评测与历史报告 JSON
 └── docs/
     ├── index.html                   # 交互式 GitHub Pages 展示页
@@ -262,8 +262,9 @@ agy-win-opt/
 | [执行契约](docs/execution.md) | 四根隔离、编码/BOM 判定、Win32 Job Object、双流捕获与脱敏契约 |
 | [受管事务与恢复 SOP](docs/transactions.md) | 宿主部署、升级、回滚、中断恢复、卸载命令与八态状态表 |
 | [智能体安装提示词](docs/AGENT_INSTALL_PROMPT.md) | 中文完整版 / English / 沙箱先试 / 维护与卸载复制模板 |
-| [验收与测试矩阵](docs/acceptance.md) | 156 项测试分组（E/P/X/D/A/L/S + 宿主适配器）与微基准说明 |
+| [验收与测试矩阵](docs/acceptance.md) | 312 项测试分组（E/P/X/D/A/L/S + 宿主适配器）与微基准说明 |
 | [50 次真实评测](docs/stage4-eval.md) | 阶段 4 真实 `agy` 评测全记录与文案收敛证据 |
+| [W2-C / W2-H 在线消融](docs/archive/ablation-w2c-w2h.md) | v0.2.1 · 2 次预检与 36 次配对评分，含敏感日志安全、根因与单次执行指标 |
 | [新旧消融实验归档](docs/archive/ablation-old-vs-new.md) | `agy-cli-opt v0.2.6` vs `agy-win-opt v0.1.0` 单变量消融与护栏对比 |
 | [交接基线](HANDOFF.md) | 当前生产发行指纹、门禁证据与架构红线 |
 
@@ -277,7 +278,7 @@ agy-win-opt/
 # 静态语法、编码、PowerShell AST 与 Token 预算检查
 & $py -I -B -S -X utf8 tests/static.py
 
-# 156 项全量离线测试套件（含崩溃恢复与双根模拟）
+# 312 项全量离线测试套件（含崩溃恢复与双根模拟）
 & $py -I -B -S -X utf8 tests/suite.py --report
 
 # 阶段 4 评测数据完整性校验（8/8）

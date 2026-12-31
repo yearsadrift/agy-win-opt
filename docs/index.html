@@ -492,7 +492,7 @@
       <a class="brand" href="#top">
         <span class="brand-dot"></span>
         <span>agy-win-opt</span>
-        <span class="brand-ver">v0.1.0</span>
+        <span class="brand-ver">v0.3.0</span>
       </a>
       <nav class="nav-links">
         <a href="#features">核心护栏</a>
@@ -532,7 +532,7 @@
         </div>
         <div class="kpi">
           <div class="kpi-label">Offline Matrix</div>
-          <div class="kpi-value indigo">156 / 156</div>
+          <div class="kpi-value indigo">312 / 312</div>
           <div class="kpi-desc">含 os._exit 崩溃恢复与双根隔离验证</div>
         </div>
         <div class="kpi">
@@ -874,7 +874,11 @@
         </a>
         <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/acceptance.md" target="_blank" rel="noopener">
           <strong>验收矩阵 (acceptance.md)</strong>
-          <span>156 项离线用例分组、静态检查与微基准复现方法</span>
+          <span>312 项离线用例分组、静态检查与微基准复现方法</span>
+        </a>
+        <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/archive/ablation-w2c-w2h.md" target="_blank" rel="noopener">
+          <strong>W2-C / W2-H 在线消融</strong>
+          <span>v0.2.1 · 2 次隔离预检与 36 次配对评分，含敏感日志单次诊断</span>
         </a>
         <a class="doc-link" href="https://github.com/yearsadrift/agy-win-opt/blob/main/docs/archive/ablation-old-vs-new.md" target="_blank" rel="noopener">
           <strong>新旧消融归档 (ablation)</strong>
@@ -892,7 +896,7 @@
     </section>
 
     <footer>
-      <div>agy-win-opt v0.1.0 · Pure CPython 3.14 Stdlib · Windows 11 + PowerShell 7.4+</div>
+      <div>agy-win-opt v0.3.0 · Pure CPython 3.14 Stdlib · Windows 11 + PowerShell 7.4+</div>
       <div>
         <a href="https://github.com/yearsadrift/agy-win-opt" target="_blank" rel="noopener">GitHub</a> ·
         <a href="https://github.com/yearsadrift/agy-win-opt/blob/main/LICENSE" target="_blank" rel="noopener">MIT License</a> ·
@@ -1075,7 +1079,7 @@ $tx = .\\management\\Apply.ps1 -Sandbox $s -PlanId $p.planId | ConvertFrom-Json
 .\\management\\Rollback.ps1 -Sandbox $s -TransactionId $tx.transaction`
       },
       gates: {
-        label: 'PowerShell 7 · 离线静态检查、156 项测试套件与基准',
+        label: 'PowerShell 7 · 离线静态检查、312 项测试套件与基准',
         text: `$py = 'E:\\c6_python\\python.exe'
 & $py -I -B -S -X utf8 tests/static.py
 & $py -I -B -S -X utf8 tests/suite.py --report
