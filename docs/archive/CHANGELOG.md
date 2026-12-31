@@ -4,6 +4,15 @@
 
 ---
 
+## 2026-12-31 · v0.3.1 诊断与变更核验修复及真机升级
+
+- `a4dd618` 归档 [W2-C / W2-H](ablation-w2c-w2h.md) 和[脱敏指标](../../benchmarks/reports/w2c-w2h.json)。v0.2.1 共 2 次预检与 36 次配对评分，保留 R0。`c7fdcc7` 补齐按需 Skill、5 份参考与 CLI 帮助，取消示例自动补读。常驻规则、发现元数据及 `wsl.md` 保持原样。
+- 修复环境变量凭据跨窗及结构化诊断漏遮。`verify-change --head` 按提交树真实路径忽略大小写唯一匹配，冲突显式失败。单行首次建立 LF / CRLF 与末尾换行独立核对。项目 `runs gc` 报告确认归属的异常清单，隐藏其他项目和未知记录。
+- [验收矩阵](../acceptance.md)新增 4 个编号及 2 个未编号用例。318/318 全过，0 失败、0 错误、0 跳过，含发现 689.821 s。静态 191 项、Ruff、mypy 27 个源码文件和阶段 4 回放 8/8 均返回 0。规则 410 B、159/160 tok，常驻 239/300 tok，Skill 模板 961/1200 tok，参考 6 份。
+- 宿主从 v0.3.0 事务 `33f4b6d33b084829a53dc4dc2d905080` 升至 `6eb6ceb1de254a7bac13f742a8b3dce5`。升级 `planId` 为 `c12378a61badc714484f4b64a197c727a7809da462e0ccd0c067d7e15364e933`。新增 42 个发行文件，替换集成 Skill、5 份参考与活动指针。保留五个旧发行，短入口、规则和工具绑定未重写。
+- `installedSha256 == sourceSha256 == release` 为 `082f670b26a4860e51a92f0b68298f45d586ab8b5734ed2d9bd80d1bc47b669f`。沿用 `bindingId` 为 `4796bebc2d4252c5fddfdb60bc262d3c20db45004390e4f9667ecc8d26db8b98`。`Verify` 与完整 `Doctor` 均为 `PASS / ACTIVE`，工具 18/18。
+- 外部中文方括号项目验证敏感禁存盘、错写大小写的 HEAD 基线与契约、短入口 schema 3 诊断和按 ID 补读。定向清除 1 条冒烟记录，原有记录保留，临时目录已删除。复验 `PASS / ACTIVE`，再次预演 `0 changes`。本轮仅本地提交，交接时尚未推送。
+
 ## 2026-12-30 · v0.3.0（Wave 3 只读变更检查与 schema 3 存证）及真机升级
 
 - **本地提交 `1853685`** 共 25 个文件。新增 `inspect --path-info`、`git-status`、`patch --check` 与 `verify-change`，支持路径风险识别、Git 状态、统一差异预检及按摘要、快照或 HEAD 核验改动。schema 3 分别记录接收、原文和落盘的长度与 SHA-256，支持 gzip、索引补读和项目级 `runs gc`，兼读 schema 2。见[执行契约](../execution.md)与[事务 SOP](../transactions.md)。

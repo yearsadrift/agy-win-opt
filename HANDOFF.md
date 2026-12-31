@@ -1,25 +1,26 @@
 # agywin 交接基线
 
-2026-12-30 · `D:\Agent\agy-win-opt` · **v0.3.0（Wave 3）** 已合入并推送至[远端仓库](https://github.com/yearsadrift/agy-win-opt) `main`（`1853685`），真机从 v0.2.1 原子升级完成。宿主为 `ACTIVE`，保留 v0.1.0、v0.1.1、v0.2.0 和 v0.2.1 四个历史发行供回滚。
+2026-12-31 · `D:\Agent\agy-win-opt` · **v0.3.1 已从 v0.3.0 原子升级并在真机激活。** 本轮归档（`a4dd618`）、修复（`c7fdcc7`）与交接仅提交到本地 `main`，**尚未推送至远端**。保留 v0.1.0、v0.1.1、v0.2.0、v0.2.1、v0.3.0 五个历史发行。
 
 ## 生产状态与发行证据
 
-- **发行根**为 `C:\Users\Administrator\AppData\Local\AgyWin`。短入口为根下的 `d.ps1`，完整入口为 `releases\<sourceSha256>\agywin.py`。集成根为 `C:\Users\Administrator\.gemini\config`。渲染后的 `SKILL.md` 为 2,171 B，指向 `E:\c6_python\python.exe` 和当前发行入口。
-- **宿主校验**中，`Verify` 和完整 `Doctor` 均为 `PASS / ACTIVE`，`installedSha256 == sourceSha256 == release`，工具校验 18/18，`missingOptional=[]`。
+- 发行根为 `C:\Users\Administrator\AppData\Local\AgyWin`。短入口为根下的 `d.ps1`，完整入口为 `releases\<sourceSha256>\agywin.py`。集成根为 `C:\Users\Administrator\.gemini\config`。渲染后的 `SKILL.md` 为 2,701 B，指向 `E:\c6_python\python.exe` 和当前发行入口。
+- `Verify` 和完整 `Doctor` 均为 `PASS / ACTIVE`。`installedSha256 == sourceSha256 == release`，工具校验 18/18，`missingOptional=[]`。
 
 | 项目 | 实测值 |
 |---|---|
-| `sourceSha256` | `668a345fc59dac1e9cef6517d963720b5e111b62e8143582d4e66bf17a5dfbc3` |
+| `sourceSha256` | `082f670b26a4860e51a92f0b68298f45d586ab8b5734ed2d9bd80d1bc47b669f` |
 | 沿用的 `bindingId` | `4796bebc2d4252c5fddfdb60bc262d3c20db45004390e4f9667ecc8d26db8b98` |
-| 升级 `planId`（仅供追溯） | `b8ededef6255462c13c00bd9cf9461f135b07352e39dec2ccb03f9256fc2269c` |
-| 当前活动事务（v0.3.0） | `33f4b6d33b084829a53dc4dc2d905080` |
-| 前驱事务（v0.2.1） | `6c9ad4dd0ecb482abb545cb6caf4c75a` |
+| 升级 `planId`（仅供追溯） | `c12378a61badc714484f4b64a197c727a7809da462e0ccd0c067d7e15364e933` |
+| 当前活动事务（v0.3.1） | `6eb6ceb1de254a7bac13f742a8b3dce5` |
+| 前驱事务（v0.3.0） | `33f4b6d33b084829a53dc4dc2d905080` |
 
-- **交付内容**包括 `inspect --path-info`、`git-status`、`patch --check`、`verify-change --head` 和 schema 3 压缩存证、补读及项目级 `runs gc`。兼读 schema 2，部署事务格式不变。
-- **离线验收**共 5 项，退出码均为 0。静态矩阵 187 项，隔离 Ruff 和 mypy（27 个源码文件）通过。全量 [312/312](benchmarks/reports/acceptance.json) 通过，保留 261 项、新增 51 项，0 失败、0 错误、0 跳过，含发现耗时 618.930 s。5 处真实 `mklink /J` 沙箱回归通过。阶段 4 回放 8/8。规则 159/160、Skill 模板 765/1200、常驻 239/300、参考 6 份，详见[验收矩阵](docs/acceptance.md)。
-- **升级范围**经 `Plan -HostTarget` 核对，未传 `-PythonExe` 或 `-Tool`，沿用原锁。共 44 项变更，新增 42 个发行文件，替换集成 `SKILL.md` 的入口路径及 `active.json`。四个旧发行、工具锁、短入口、集成规则和 6 份参考的内容及文件身份均未改变。`Discover` 单独运行时提示未自动选中可选 Node，原锁显式绑定的 `D:\node.js\node.exe` 已由 `Doctor` 核验。
-- **外部中文方括号项目**通过 `d.ps1 python -X utf8` 捕获预设异常，定位到脚本第 3 行。stdout 原文 1,200,023 B，gzip 12,280 B，索引 16 B。哈希入口前置 `--workspace` 验证 `show --meta`、`--diagnostics`、`--around-error`、`--raw` 和 `runs list`，原文逐字节一致。子进程按 ACP 936 输出中文回溯时，用 `show <id> --stderr --diagnostics --encoding gbk` 补读。
-- **变更检查与清理**覆盖普通文件、保留名、越界和 259/260/261 个 UTF-16 代码单元的路径。独立 Git 仓库的状态、补丁只读预检和 HEAD 前后摘要均符合预期。`runs gc` 计划和执行仅回收 1 条模拟过期记录，`RunsPlan` / `RunsPrune` 按项目清除另 2 条。原有宿主记录保留，临时目录已删除。清理后 `Verify` 为 `PASS / ACTIVE`，`Plan` 返回 `0 changes`。
+- [W2-C / W2-H 在线消融](docs/archive/ablation-w2c-w2h.md)基于 v0.2.1。R0 得分 12/12，保留常驻规则和发现元数据。敏感任务先选 `--mode diagnostic --sensitive` 或 `--redact-strict`。普通任务先看首次 JSON，信息不足且有存证时再补读。
+- v0.3.1 修复环境变量凭据漏遮、HEAD 错写大小写跳过基线、首次分行契约及本项目 GC 清单异常漏报。双根事务与 schema 3 存证格式不变，兼读 schema 2。
+- 5 项[离线门禁](docs/acceptance.md)退出码均为 0。静态矩阵 191 项，Ruff 和 mypy（27 个源码文件）通过。全量 [318/318](benchmarks/reports/acceptance.json) 通过，保留 312 项、新增 6 项，0 失败、0 错误、0 跳过，含发现 689.821 s。阶段 4 离线回放 8/8。规则 410 B、159/160 tok，常驻 239/300 tok，Skill 模板 2,577 B、961/1200 tok，参考 6 份。
+- 升级沿用绑定，未传 `-PythonExe` 或 `-Tool`。共 49 项变更，新增 42 个发行文件，替换集成 Skill、5 份参考和 `active.json`。逐项比对内容、文件身份和修改时间，五个历史发行、绑定、短入口、集成规则及 `wsl.md` 未重写。
+- 外部中文方括号临时项目中，安装版 `--sensitive` 遮盖 `DB_PASSWORD` 和 `API_TOKEN`，`capture=disabled`，未写运行记录。独立仓库显式指定 `Config/Exit-Codes.json` 命中 `config/exit-codes.json`，干净时摘要一致，改动后识别 BOM、换行风格与末尾换行漂移。
+- `d.ps1` 单次执行返回预设退出码 1，schema 3 完整捕获。`show --diagnostics` 与 `--around-error 1 --context 6 --safe` 定位到脚本第 3 行。`RunsPlan` / `RunsPrune` 按项目和 ID 清除 1 条冒烟记录，释放 211 B，原有 1 条记录保留。临时目录已删除。清理后 `Verify` 为 `PASS / ACTIVE`，`Plan` 为 `0 changes`。
 
 ## 架构红线与运行边界
 
@@ -67,8 +68,8 @@ $rp = .\management\Plan.ps1 -HostTarget -Rebind | ConvertFrom-Json
 ```
 
 ```powershell
-# 撤销本次 v0.3.0 升级，恢复 v0.2.1 事务 6c9ad4dd0ecb482abb545cb6caf4c75a
-.\management\Rollback.ps1 -HostTarget -TransactionId 33f4b6d33b084829a53dc4dc2d905080
+# 撤销本次 v0.3.1 升级，恢复 v0.3.0 事务 33f4b6d33b084829a53dc4dc2d905080
+.\management\Rollback.ps1 -HostTarget -TransactionId 6eb6ceb1de254a7bac13f742a8b3dce5
 if ($LASTEXITCODE) { throw 'Rollback failed' }
 .\management\Verify.ps1 -HostTarget
 ```
