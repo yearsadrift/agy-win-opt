@@ -35,8 +35,8 @@ Set-Location -LiteralPath 'D:\Agent\agy-win-opt'
 $py = 'E:\c6_python\python.exe'
 # 离线门禁
 & $py -I -B -S -X utf8 tests/static.py
-& 'E:\ANACONDA\Scripts\ruff.exe' check --isolated --no-cache --no-respect-gitignore --target-version py314 --output-format concise agywin.py src management benchmarks tests
-& 'E:\ANACONDA\python.exe' -B -I -S -X utf8 -c "import sys,runpy;sys.path.append(r'E:\ANACONDA\Lib\site-packages');runpy.run_module('mypy',run_name='__main__')" --no-incremental --cache-dir=nul --config-file= --python-version 3.14 --no-site-packages --check-untyped-defs --show-error-codes src/agywin
+& 'E:\c6_python\Scripts\ruff.exe' check --isolated --no-cache --no-respect-gitignore --target-version py314 --output-format concise agywin.py src management benchmarks tests
+& $py -B -I -S -X utf8 -c "import sys,runpy;sys.path.append(r'E:\c6_python\Lib\site-packages');runpy.run_module('mypy',run_name='__main__')" --no-incremental --cache-dir=nul --config-file= --python-version 3.14 --no-site-packages --check-untyped-defs --show-error-codes src/agywin
 & $py -I -B -S -X utf8 tests/suite.py --report
 & $py -I -B -S -X utf8 benchmarks/stage4_verify.py
 # 宿主状态、工具发现与存证巡检（已激活后 Verify/Doctor/Plan 自动使用已绑定 Python）

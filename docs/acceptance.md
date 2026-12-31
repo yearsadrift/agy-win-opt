@@ -231,8 +231,8 @@ v0.1.1 的离线校验要求完整配对顺序，GbkPipe 两端各执行一次�
 
 ```powershell
 & 'E:\c6_python\python.exe' -I -B -S -X utf8 tests/static.py
-& 'E:\ANACONDA\Scripts\ruff.exe' check --isolated --no-cache --no-respect-gitignore --target-version py314 --output-format concise agywin.py src management benchmarks tests
-& 'E:\ANACONDA\python.exe' -B -I -S -X utf8 -c "import sys,runpy;sys.path.append(r'E:\ANACONDA\Lib\site-packages');runpy.run_module('mypy',run_name='__main__')" --no-incremental --cache-dir=nul --config-file= --python-version 3.14 --no-site-packages --check-untyped-defs --show-error-codes src/agywin
+& 'E:\c6_python\Scripts\ruff.exe' check --isolated --no-cache --no-respect-gitignore --target-version py314 --output-format concise agywin.py src management benchmarks tests
+& 'E:\c6_python\python.exe' -B -I -S -X utf8 -c "import sys,runpy;sys.path.append(r'E:\c6_python\Lib\site-packages');runpy.run_module('mypy',run_name='__main__')" --no-incremental --cache-dir=nul --config-file= --python-version 3.14 --no-site-packages --check-untyped-defs --show-error-codes src/agywin
 & 'E:\c6_python\python.exe' -I -B -S -X utf8 tests/suite.py --report
 & 'E:\c6_python\python.exe' -I -B -S -X utf8 benchmarks/stage4_verify.py
 & 'E:\c6_python\python.exe' -I -B -S -X utf8 benchmarks/bench.py --samples 3 --mib 1 32 --no-write
