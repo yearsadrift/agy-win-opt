@@ -143,7 +143,27 @@ v0.1.1 的 schema 2 单字段指针和 `control/transactions` 归档可直接验
 
 ## 运行存证管理
 
-v0.2.1 保留运行记录 schema 2。每流可选 `<stream>.idx`，和 `.bin` 一起列入 `managedFiles`，`streams.<流名>.index` 保存长度、SHA-256、卷和 FileId。捕获时约每 MiB 在完整字符边界记录一个 16 字节小端锚点，依次为字节位置、已结束的物理行数、含裸 CR 的记录数，避开 CRLF 中间。索引占原流至多 0.5%，同计区域容量和回收字节。短流、非法编码、配额不足或旧存证可无索引，按顺序读取。索引仅用于减少第二遍文本定位工作。回收仍先核对租约、精确清单、ADS、身份和完整摘要，再用 FileDispositionInfo 删除。区域锁账本无法单独证明文件未漂移，非空区域仍清点目录和实际用量。
+v0.3.0 的 schema 3 仅用于 `runs` 下的**运行存证**。双根部署、八态事务、受管清单、工具绑定和事务归档格式沿用原契约。新运行记录为 schema 3，读取、`runs list`、自动淘汰与管理计划可混用 schema 2 和 3，不自动重写旧记录。回滚后的旧执行器可能跳过 schema 3，回滚前可用新版入口补读。压缩格式与三组字节计量见[执行契约](execution.md)。
+
+每流可选 `<stream>.idx`，和 `.bin` 一起列入 `managedFiles`，`streams.<流名>.index` 保存长度、SHA-256、卷和 FileId。捕获时约每 MiB 在完整字符边界记录一个 16 字节小端锚点，依次为字节位置、已结束的物理行数、含裸 CR 的记录数，避开 CRLF 中间。索引占原流至多 0.5%，同计区域容量和回收字节。短流、非法编码、配额不足或旧存证可无索引，按顺序读取。索引仅用于减少第二遍文本定位工作。回收仍先核对租约、精确清单、ADS、身份和完整摘要，再用 FileDispositionInfo 删除。区域锁账本无法单独证明文件未漂移，非空区域仍清点目录和实际用量。
+
+### 当前项目 GC
+
+在同一个工作根和存储区执行以下两步。`$aw` 是[执行契约](execution.md)中的完整入口参数。`runs gc` 默认只读，无运行区时也不建目录。它只选择本项目已过区域留存期的记录，不返回其他项目的清单。`usedBytes`、`records` 为本项目计量，`releaseBytes` 包含实际落盘流与索引。
+
+```powershell
+$plan = & $py @aw runs gc | ConvertFrom-Json
+if ($LASTEXITCODE -or !$plan.planId) { throw 'GC 计划失败' }
+$plan | Select-Object matches,skipped,releaseBytes
+# 确认回收清单后才执行
+& $py @aw runs gc --plan-id $plan.planId
+```
+
+执行时持区域锁重算计划，按记录复核目录、元数据、租约、流及索引的身份和摘要。仅在计划、证据匹配且租约空闲时删除。目录与文件均通过已打开的 Win32 句柄设置 `FileDispositionInfo`，不按路径重新打开删除。之后重算区域用量。过期计划或核验失败返回 125。回收按条进行，中途出错时已经删除的条目不能恢复，应重新预演。
+
+自动淘汰的四级顺序为本项目过期、其他项目过期、本项目未过期、其他项目未过期。第一级按请求留存期回收。第二、三级仅在数量或容量不足时按开始时间从早到晚回收，第二级采用区域留存期。第四级受保护，容量不足时拒绝新增或标记部分捕获。`runs gc` 不提供改变项目、缩短留存或强制跳过核验的参数。
+
+### 区域管理
 
 `management/admin.py` 与兼容入口 `management/manage.py` 支持 `RunsPlan` 和 `RunsPrune`。必须指定 `--area <name>` 或 `--host`。以下示例仅针对沙箱。
 

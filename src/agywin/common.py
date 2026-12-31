@@ -163,7 +163,7 @@ def pinned(root):
     with ExitStack() as stack:
         try:
             for folder in (*reversed(root.parents), root):
-                handle = win.CreateFile(str(folder), 0x80, 1, 0, 3, 0x02200000, 0)
+                handle = win.CreateFile(str(folder), 0x81, 3, 0, 3, 0x02200000, 0)
                 stack.callback(win.CloseHandle, handle)
         except OSError:
             yield
@@ -335,8 +335,13 @@ def project_id(root):
     return sha(data([ntpath.normcase(str(root)), info.st_dev, info.st_ino]))
 
 
-def project_path(path, work):
-    p = checked(path, work)
+def project_target(path, work):
+    """授权先于任何目录探测。只作词法检查，不授予文件打开权。"""
+    p = lexical(path)
+    if not p.is_absolute():
+        p = work / p
+    if not p.is_relative_to(work):
+        raise ValueError("路径超出允许根")
     if p.is_relative_to(STATE_ROOT):
         raise ValueError("运行状态不属于项目输入")
     if p.is_relative_to(AREA_ROOT):
@@ -344,6 +349,10 @@ def project_path(path, work):
         if len(parts) >= 2 and parts[1].lower() in ("runs", "control", "host", "binding-transactions"):
             raise ValueError("沙箱受管目录不属于项目输入")
     return p
+
+
+def project_path(path, work):
+    return checked(project_target(path, work), work)
 
 
 def atomic(path, blob, before=None, *, base=INSTALL_ROOT):

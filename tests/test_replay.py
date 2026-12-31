@@ -100,7 +100,9 @@ class Replay(Case):
         size = index.stat().st_size
         self.assertTrue(0 < size <= len(raw) * 0.005)
         plan = runs_plan(c.root, None, c.id, False)
-        self.assertEqual(plan["releaseBytes"], len(raw)+size)
+        stored = (c.dir / "stdout.bin").stat().st_size
+        self.assertLess(stored, len(raw))
+        self.assertEqual(plan["releaseBytes"], stored + size)
         with patch("agywin.replay.read_handle", wraps=replay.read_handle) as read, patch("agywin.replay.sys.stdout") as out:
             self.assertEqual(cli.main(["--area", self.key, "show", c.id, "--tail", "2"]), 0)
             self.assertGreater(read.call_args.kwargs["anchor"][0], 1 << 20)
@@ -131,7 +133,9 @@ class Replay(Case):
             self.assertFalse(self.invoke("show", c.id, *args, rc=125).stdout)
 
     def test_quota(self):
-        c = self.complete(b"x"*(1 << 20), cap=1 << 20)
+        import zlib
+        raw = b"x" * (1 << 20)
+        c = self.complete(raw, cap=len(zlib.compress(raw, 1, wbits=31)))
         self.assertFalse((c.dir / "stdout.idx").exists())
         self.assertEqual(locate(self.base, c.id)[1]["capture"], "complete")
 

@@ -50,7 +50,7 @@ def main():
             compile(tree, str(p), "exec")
             for node in ast.walk(tree):
                 if isinstance(node, ast.FunctionDef) and re.match(
-                    r"test_[EPXDALS]\d\d_", node.name
+                    r"test_[EPXDALSTCGR]\d\d_", node.name
                 ):
                     ids.append(node.name[5:8])
         if p.suffix == ".json":
@@ -59,7 +59,7 @@ def main():
         raise ValueError("缺少 HANDOFF.md")
     expected = {
         f"{letter}{n:02}"
-        for letter, last in zip("EPXDALS", [26, 20, 35, 25, 20, 10, 12], strict=True)
+        for letter, last in zip("EPXDALSTCGR", [26, 20, 35, 25, 20, 10, 12, 8, 15, 10, 18], strict=True)
         for n in range(13 if letter == "A" else 1, last + 1)
     }
     if expected != set(ids) or len(ids) != len(expected):

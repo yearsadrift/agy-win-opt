@@ -23,6 +23,10 @@ from fixture import ROOTS, SEED, REPEATED  # noqa: E402
 
 PY = [sys.executable, "-I", "-B", "-S", "-X", "utf8"]
 APP = PY + [str(ROOT / "agywin.py")]
+BASELINES = {
+    "87ef838": "87ef838f8c6885dca7f1747c8660dfdbc992b2c8",
+    "648c611": "648c61152af077da8279728cda27774c09b40a12",
+}
 FIX = PY + [str(ROOT / "benchmarks/fixture.py")]
 
 
@@ -153,7 +157,7 @@ def breakdown(temp, baseline, samples):
         from agywin.common import TOOLS
 
         old = temp / "old"
-        revision = "87ef838f8c6885dca7f1747c8660dfdbc992b2c8"
+        revision = BASELINES[baseline]
         blob = sp.check_output([TOOLS["git"], "archive", "--format=zip", revision,
                                 "agywin.py", "config", "src", "antigravity"], cwd=ROOT)
         with zipfile.ZipFile(io.BytesIO(blob)) as archive:
@@ -198,7 +202,7 @@ def distribution(values):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--startup-breakdown", action="store_true")
-    parser.add_argument("--baseline", choices=["87ef838"], help="交错测量本地 v0.2.0 历史提交")
+    parser.add_argument("--baseline", choices=BASELINES, help="交错测量本地 v0.2.0 或 v0.2.1 历史提交")
     parser.add_argument("--runtime-report", action="store_true")
     parser.add_argument("--no-write", action="store_true", help="仅输出本次测量，不写报告")
     parser.add_argument("--samples", type=int, default=30)
@@ -278,12 +282,25 @@ def main():
                 roots = {"long_line": ("root-long-line",), "many_errors": REPEATED}.get(kind, ROOTS)
                 hits = sum(("root-" + x.split("root-")[-1]) in view["preview"] for x in roots)
                 index_bytes = 0
+                stored = method = None
                 if save:
                     index = checked(work / "runs" / result["id"] / "stdout.idx", work)
                     index_bytes = index.stat().st_size
+                    stream = checked(index.with_suffix(".bin"), work)
+                    manifest = json.loads(checked(index.parent / "meta.json", work).read_bytes())
+                    entry = manifest["streams"]["stdout"]
+                    stored = stream.stat().st_size
+                    method = entry.get("compression", "none")
+                    if (stored != entry["storedBytes"] or digest(stream) != entry["storedSha256"]
+                            or entry.get("originalBytes", stored) != size << 20):
+                        raise RuntimeError("流落盘计量或摘要不符")
                     if not 0 < index_bytes * 200 <= size << 20:
                         raise RuntimeError("稀疏索引占比超限")
                 record = dict(
+                    compression=method,
+                    storedBytes=stored,
+                    diskReduction=round(1 - (stored + index_bytes) / (size << 20), 9)
+                    if stored is not None else None,
                     indexBytes=index_bytes,
                     indexPercent=round(100 * index_bytes / (size << 20), 7),
                     mib=size,

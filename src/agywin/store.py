@@ -1,5 +1,6 @@
 """按项目挑选记录，存储区共享总锁。先取得总锁，再尝试运行租约，禁止反向等待。"""
 
+import _winapi as win
 from contextlib import contextmanager, ExitStack
 import hashlib
 import json
@@ -13,37 +14,22 @@ import uuid
 
 from .common import (
     AREA_ROOT, DEFAULTS, STATE_ROOT, WORK_ROOT, area, atomic, checked, data, lock, locked_file, open_file, ordinary, project_id,
-    sha, stat_or_none, verify_file, ID, limits, pinned,
+    sha, stat_or_none, verify_file, ID, limits, pinned, final_path,
 )
-from .managed_io import delete_on_close, directory_id, identity, streams as check_streams
+from .managed_io import delete_on_close, directory_id, dispose_handle, identity, streams as check_streams
 
-from .encoding import ANCHOR, Decoder
+from .archive import encode, file_id as file_id, index_rows, require, validate, verify_stream_id
+from .encoding import ANCHOR, Decoder, ENCODINGS
 HASH = re.compile("[0-9a-f]{64}")
 STREAM = re.compile(r"stdout|stderr(?:[1-9]|1[0-5])?")
 BLOCK = 1024 * 1024
 CORE = {"meta.json", "lease"}
 
 
-def require(condition):
-    if not condition:
-        raise ValueError("运行记录结构或清单无效")
-
-
 class StorageFull(ValueError):
     def __init__(self, message, issues):
         super().__init__(message)
         self.issues = issues
-
-
-def file_id(f):
-    return identity(msvcrt.get_osfhandle(f.fileno()))
-
-
-def verify_stream_id(f, entry):
-    current = file_id(f)
-    if "volumeSerial" in entry or "fileId" in entry:
-        require(all(entry.get(k) == v for k, v in current.items()))
-    return current
 
 
 def runs_root(base):
@@ -60,7 +46,7 @@ def read_meta(folder):
     if len(blob) > BLOCK:
         raise ValueError("元数据过大")
     m = json.loads(blob)
-    require(isinstance(m, dict) and type(m["schema"]) is int and m["schema"] == 2 and m["id"] == folder.name
+    require(isinstance(m, dict) and type(m["schema"]) is int and m["schema"] in (2, 3) and m["id"] == folder.name
             and m["owner"] == "agywin" and HASH.fullmatch(m["project"]))
     require(type(m["started"]) in (float, int) and math.isfinite(m["started"]) and m["started"] >= 0)
     for k in ("finished", "durationMs"):
@@ -115,8 +101,21 @@ def read_meta(folder):
                         and type(event["observed"]) is int)
         require(None not in events)
         size, saved = entry["receivedBytes"], entry["storedBytes"]
-        require(type(size) is int and type(saved) is int and 0 <= saved <= size and
-                type(m["bytes"][key]) is int and size == m["bytes"][key])
+        require(type(size) is int and type(saved) is int and 0 <= saved <= DEFAULTS["maxBytes"]
+                and type(m["bytes"][key]) is int and size == m["bytes"][key])
+        original, digest = saved, entry["storedSha256"]
+        if m["schema"] == 3:
+            original, digest = entry["originalBytes"], entry["originalSha256"]
+            require(type(original) is int and 0 <= original <= DEFAULTS["maxBytes"]
+                    and HASH.fullmatch(digest) and entry["encoding"] in ENCODINGS)
+            if entry["compression"] == "none":
+                require((original, digest) == (saved, entry["storedSha256"]))
+            else:
+                require(entry["compression"] == "gzip" and original > 0 and saved > 0)
+            require(key not in keys or {"volumeSerial", "fileId"} <= entry.keys())
+        else:
+            require(not {"compression", "originalBytes", "originalSha256"}.intersection(entry))
+        require(original <= size)
         require(HASH.fullmatch(entry["receivedSha256"]) and HASH.fullmatch(entry["storedSha256"])
                 and entry["receivedSha256"] == m["sha256"][key])
         require(key in keys or (saved == 0 and entry["storedSha256"] == sha(b"")))
@@ -126,19 +125,25 @@ def read_meta(folder):
                     and ID.fullmatch(entry["fileId"]))
         require(("index" in entry) == (key in indexes))
         if key in indexes:
+            require(entry.get("encoding") in ENCODINGS)
             index = entry["index"]
             length = index["storedBytes"]
-            require(type(length) is int and 0 < length <= min(saved // 200, BLOCK)
+            require(type(length) is int and 0 < length <= min(original // 200, BLOCK)
                     and length % ANCHOR.size == 0 and HASH.fullmatch(index["storedSha256"])
                     and re.fullmatch("[0-9a-f]{16}", index["volumeSerial"]) and ID.fullmatch(index["fileId"]))
         if m["capture"] == "complete" or entry["captureStatus"] == "complete":
-            require(key in keys and size == saved and entry["receivedSha256"] == entry["storedSha256"]
+            require(key in keys and size == original and entry["receivedSha256"] == digest
                     and entry["captureStatus"] == "complete")
     return m
 
 
-def acquire(folder):
-    f = open_file("lease", "r+b", folder)
+def acquire(folder, *, remove=False):
+    try:
+        f = open_file("lease", "delete" if remove else "r+b", folder)
+    except PermissionError as exc:
+        if getattr(exc, "winerror", None) == 32:
+            return None
+        raise
     try:
         msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
     except OSError:
@@ -261,8 +266,20 @@ class Busy(ValueError):
 
 
 def evidence(folder, meta, size, *, remove=False, expected=None):
-    """调用者持有区域锁。先锁租约和全部文件，再决定是否标记删除。"""
-    lease = acquire(folder)
+    """持有区域锁，固定记录目录。目录、租约与所有文件都按原句柄删除。"""
+    handle = win.CreateFile(str(folder), 0x10081 if remove else 0x81, 1, 0, 3, 0x02200000, 0)
+    try:
+        require(final_path(handle) == folder)
+        proof = checked_evidence(folder, meta, size, handle, remove, expected)
+        if remove:
+            dispose_handle(handle)
+        return proof
+    finally:
+        win.CloseHandle(handle)
+
+
+def checked_evidence(folder, meta, size, directory, remove, expected):
+    lease = acquire(folder, remove=remove)
     if not lease:
         raise Busy("active_lease")
     with lease, ExitStack() as handles:
@@ -276,38 +293,36 @@ def evidence(folder, meta, size, *, remove=False, expected=None):
         require(len(blob) <= BLOCK and json.loads(blob) == meta)
         proof = dict(directory=directory_id(folder, folder), meta=file_id(doc),
                      digest=sha(blob), lease=file_id(lease), streams={})
+        require(all(proof["directory"][k] == v for k, v in identity(directory).items()))
         require(os.fstat(lease.fileno()).st_size == 0)
         for handle in (lease, doc):
             check_streams(msvcrt.get_osfhandle(handle.fileno()))
-        opened = []
+        opened = {}
         actual = 0
         for path in files:
             if path.name in CORE:
                 continue
             f = handles.enter_context(open_file(path, mode, folder))
-            check_streams(msvcrt.get_osfhandle(f.fileno()))
             entry = meta["streams"][path.stem]
             if path.suffix == ".idx":
                 entry = entry["index"]
             proof["streams"][path.name] = verify_stream_id(f, entry)
-            length = os.fstat(f.fileno()).st_size
-            require(length == entry["storedBytes"])
-            require(hashlib.file_digest(f, "sha256").hexdigest() == entry["storedSha256"])
-            actual += length
-            opened.append(f)
+            actual += entry["storedBytes"]
+            opened[path.name] = f
+        for key, entry in meta["streams"].items():
+            if key + ".bin" in opened:
+                rows = index_rows(opened[key + ".idx"], entry) if "index" in entry else []
+                validate(opened[key + ".bin"], entry, rows)
         require(actual == size)
         token = sha(data(proof))
         if not remove:
             return token
         require(expected is None or expected == token)
-        for f in opened:
+        exact(folder, meta)
+        for f in opened.values():
             delete_on_close(f)
         delete_on_close(doc)
-    with open_file("lease", "delete", folder) as last:
-        require(file_id(last) == proof["lease"])
-        delete_on_close(last)
-    require(directory_id(folder, folder) == proof["directory"])
-    folder.rmdir()
+        delete_on_close(lease)
     return token
 
 
@@ -349,7 +364,7 @@ def prune(root, hours, cap, need=0, *, issues=None, reserve=0, project=None, dea
     return used
 
 
-def runs_plan(root, project, run_id, expired):
+def runs_plan(root, project, run_id, expired, *, scoped=False):
     issues: list[dict] = []
     entries, counts, used, total = usage(root, issues)
     now = time.time()
@@ -371,10 +386,15 @@ def runs_plan(root, project, run_id, expired):
             skipped.append(dict(id=folder.name, reason=reason))
         else:
             matches.append(dict(id=folder.name, project=meta["project"], bytes=size, proof=proof))
-    skipped.extend(entry for entry in issues if entry["reason"] != "manifest_mismatch")
+    if not scoped:
+        skipped.extend(entry for entry in issues if entry["reason"] != "manifest_mismatch")
     plan = dict(area=str(root.parent), project=project, runId=run_id, expired=expired,
                 matches=matches, skipped=skipped, releaseBytes=sum(m["bytes"] for m in matches),
                 projects=counts, usedBytes=used, records=total)
+    if scoped:
+        plan["projects"] = {project: counts.get(project, dict(records=0, bytes=0))}
+        plan["usedBytes"] = plan["projects"][project]["bytes"]
+        plan["records"] = plan["projects"][project]["records"]
     plan["planId"] = sha(data(plan))
     return plan
 
@@ -393,7 +413,8 @@ def manage_runs(base, args):
         if stat_or_none(path) is not None:
             ledger = locks.enter_context(open_file(path, "r+b", root))
             locks.enter_context(locked_file(ledger))
-        plan = runs_plan(root, args.project, args.run_id, expired)
+        scoped = getattr(args, "scoped", False)
+        plan = runs_plan(root, args.project, args.run_id, expired, scoped=scoped)
         if args.action == "RunsPlan":
             return dict(plan, status="PASS", readOnly=True)
         if plan["planId"] != args.plan_id:
@@ -404,9 +425,20 @@ def manage_runs(base, args):
             folder = checked(row["id"], root)
             evidence(folder, read_meta(folder), row["bytes"], remove=True, expected=row["proof"])
         if plan["matches"]:
-            account(ledger, plan["usedBytes"] - plan["releaseBytes"])
+            remaining = usage(root, [])[2] if scoped else plan["usedBytes"] - plan["releaseBytes"]
+            account(ledger, remaining)
         return dict(status="PASS", planId=plan["planId"], removed=len(plan["matches"]),
                     releasedBytes=plan["releaseBytes"], skipped=plan["skipped"])
+
+
+def gc(base, project, plan_id):
+    """普通入口只允许回收本项目已过期记录，计划不创建运行区或锁。"""
+    from types import SimpleNamespace
+    args = SimpleNamespace(action="RunsPlan" if plan_id is None else "RunsPrune",
+                           project=project, run_id=None, expired=True, plan_id=plan_id, scoped=True)
+    result = manage_runs(base, args)
+    result.pop("projects", None)
+    return result
 
 
 def account(f, used):
@@ -430,7 +462,8 @@ class Capture:
         self.cap = DEFAULTS["maxBytes"] if cap is None else cap
         self.hours = DEFAULTS["retentionHours"] if hours is None else hours
         self.buffers, self.files, self.identities = {}, {}, {}
-        self.received, self.stored = {}, {}
+        self.received, self.stored, self.original = {}, {}, {}
+        self.physical, self.methods = {}, {}
         self.decoders: dict[str, Decoder] = {}
         self.indexes: dict[str, dict] = {}
         self.summaries: dict[str, dict] = {}
@@ -464,7 +497,7 @@ class Capture:
                      reserve=reserve, project=self.project, deadline=deadline)
 
     def publish(self, result):
-        doc = dict(result, schema=2, owner="agywin", id=self.id, started=self.started,
+        doc = dict(result, schema=3, owner="agywin", id=self.id, started=self.started,
                    project=self.project, managedFiles=sorted(
                        [*CORE, *(k+".bin" for k in self.files), *(k+".idx" for k in self.indexes)]))
         if "streams" in doc:
@@ -481,7 +514,8 @@ class Capture:
             if key not in self.decoders:
                 self.decoders[key] = Decoder(index=True)
             self.received[key], self.stored[key] = hashlib.sha256(), hashlib.sha256()
-            self.sizes[key] = self.saved[key] = 0
+            self.sizes[key] = self.saved[key] = self.physical[key] = 0
+            self.original[key] = hashlib.sha256()
         self.received[key].update(chunk)
         self.sizes[key] += len(chunk)
         if not self.error:
@@ -495,16 +529,28 @@ class Capture:
     def flush(self, key):
         buf = self.buffers[key]
         before = self.saved[key]
+        if key in self.files and not buf:
+            return
         try:
+            limit = DEFAULTS["maxBytes"] - before
+            portion = buf if len(buf) <= limit else buf[:limit]
+            method, payload = encode(portion, self.methods.get(key))
+            if not portion:
+                method, payload = "none", portion
             if self.ledger is None:
                 self.ledger = open_file(self.lock, "a+b", self.root)
             with locked_file(self.ledger) as ledger:
                 verify_file(ledger, self.lock)
                 raw = ledger.read(10)
                 used = int.from_bytes(raw[1:], "little")
-                if len(raw) != 9 or raw[:1] != b"L" or used + len(buf) > self.cap:
-                    used = self.recount(len(buf))
-                reserve = min(len(buf), max(0, self.cap - used))
+                if len(raw) != 9 or raw[:1] != b"L" or used + len(payload) > self.cap:
+                    used = self.recount(len(payload))
+                available = max(0, self.cap - used)
+                if method == "gzip" and len(payload) > available and not before:
+                    method, payload = "none", portion
+                reserve = min(len(payload), available)
+                if method == "gzip" and reserve < len(payload):
+                    reserve = 0
                 if reserve:
                     account(ledger, used + reserve)
                 n = 0
@@ -514,16 +560,27 @@ class Capture:
                         self.identities[key] = file_id(self.files[key])
                         self.publish(dict(status="running"))
                     f = self.files[key]
+                    self.methods.setdefault(key, method)
                     try:
-                        n = f.write(memoryview(buf)[:reserve]) or 0
+                        n = f.write(memoryview(payload)[:reserve]) or 0
                     except (OSError, KeyboardInterrupt):
-                        n = max(0, min(reserve, os.fstat(f.fileno()).st_size - self.saved[key]))
+                        n = max(0, min(reserve, os.fstat(f.fileno()).st_size - self.physical[key]))
                         raise
-                    if n < len(buf):
+                    if n < len(payload) or len(portion) < len(buf):
                         self.error = "short_write" if n < reserve else "quota"
                 finally:
-                    self.stored[key].update(memoryview(buf)[:n])
-                    self.saved[key] += n
+                    if method == "gzip" and 0 < n < len(payload):
+                        # 仅撤销本句柄未完成的成员，不能发布截断的压缩流。
+                        f.seek(self.physical[key])
+                        f.truncate()
+                        n = 0
+                    if not before and not n:
+                        self.methods[key] = "none"
+                    logical = len(portion) if n == len(payload) else n
+                    self.stored[key].update(memoryview(payload)[:n])
+                    self.physical[key] += n
+                    self.original[key].update(memoryview(portion)[:logical])
+                    self.saved[key] += logical
                     if n != reserve:
                         account(ledger, used + n)
         except KeyboardInterrupt:
@@ -569,7 +626,9 @@ class Capture:
                       project=self.project, storageWarnings=self.issues,
                       sha256={k: h.hexdigest() for k,h in self.received.items()})
         result["streams"] = {
-            k: dict(**self.identities.get(k, {}), receivedBytes=size, storedBytes=self.saved[k],
+            k: dict(**self.identities.get(k, {}), receivedBytes=size, storedBytes=self.physical[k],
+                    originalBytes=self.saved[k], originalSha256=self.original[k].hexdigest(),
+                    compression=self.methods.get(k, "none"),
                     receivedSha256=result["sha256"][k], storedSha256=self.stored[k].hexdigest(),
                     captureStatus="complete" if k in self.files and size == self.saved[k]
                     and self.error not in ("incomplete", "close_error") else self.error or "missing")
@@ -583,9 +642,21 @@ class Capture:
                 self.save_index(ledger, key, decoder)
                 if key in self.indexes:
                     result["streams"][key]["index"] = self.indexes[key]
-            if interrupt and interrupt.is_set():
-                set_cancelled(result)
-            self.publish(result)
+            # 压缩提交前从真实落盘句柄读回，两层摘要及索引均通过才发布。
+            with ExitStack() as pins:
+                for key in self.files:
+                    entry = dict(result["streams"][key], **self.summaries[key])
+                    if entry["compression"] != "gzip" and key not in self.indexes:
+                        continue
+                    f = pins.enter_context(open_file(key + ".bin", base=self.dir))
+                    rows = []
+                    if key in self.indexes:
+                        idx = pins.enter_context(open_file(key + ".idx", base=self.dir))
+                        rows = index_rows(idx, entry)
+                    validate(f, entry, rows)
+                if interrupt and interrupt.is_set():
+                    set_cancelled(result)
+                self.publish(result)
 
     def finish(self, result, interrupt=None):
         try:

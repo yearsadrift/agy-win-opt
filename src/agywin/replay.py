@@ -4,27 +4,16 @@ import hashlib
 import re
 import sys
 
-from .common import send, sha
-from .encoding import ANCHOR, CHUNK, ENCODINGS, line_range, read_handle
-from .store import require, verify_stream_id
+from .common import send
+from .encoding import CHUNK, ENCODINGS, line_range, read_handle
+from .archive import index_rows, original_size, replay_source, require
 
 
 def read_index(folder, key, entry, op):
-    index = entry.get("index")
-    if not index:
+    if "index" not in entry:
         return []
     with op(key + ".idx", base=folder) as f:
-        verify_stream_id(f, index)
-        blob = f.read(index["storedBytes"] + 1)
-        require(len(blob) == index["storedBytes"] and sha(blob) == index["storedSha256"])
-    rows = list(ANCHOR.iter_unpack(blob))
-    previous = (0, 0, 0)
-    for row in rows:
-        pos, physical, logical = row
-        require(previous[0] < pos <= entry["storedBytes"] and previous[1] <= physical <= logical <= pos
-                and previous[2] <= logical)
-        previous = row
-    return rows
+        return index_rows(f, entry)
 
 
 def slice_bytes(spec, size):
@@ -96,9 +85,8 @@ def replay(args, folder, meta, op, inspect):
         entry = meta["streams"][key]
         encoding = entry.get("encoding", "auto") if args.encoding == "auto" else args.encoding
         require(encoding in ("auto", *ENCODINGS))
-        with op(key + ".bin", base=folder) as f:
-            verify_stream_id(f, entry)
-            rows = read_index(folder, key, entry, op)
+        rows = read_index(folder, key, entry, op)
+        with op(key + ".bin", base=folder) as stored, replay_source(stored, entry, rows) as f:
             same = encoding == entry.get("encoding") and entry["captureStatus"] == "complete"
             view = None
             if args.errors or ((args.diagnostics or args.around_error is not None)
@@ -117,7 +105,7 @@ def replay(args, folder, meta, op, inspect):
                         view.feed(block)
                     h.update(block)
                 size, digest = f.tell(), h.hexdigest()
-            if size != entry["storedBytes"] or digest != entry["storedSha256"]:
+            if size != original_size(entry) or digest != entry.get("originalSha256", entry["storedSha256"]):
                 raise ValueError("捕获内容已漂移")
             if args.meta:
                 continue

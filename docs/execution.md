@@ -6,7 +6,7 @@
 
 源码的 STATE_ROOT 为仓库 `.work`。入口位于 `AgyWin/releases/<64 位小写十六进制摘要>` 时，STATE_ROOT 固定为该 AgyWin 目录，运行数据、控制文件均在发行目录之外。宿主集成根由 Profile Known Folder 下的 `.gemini/config` 定位，沙箱另有模拟映射。切换项目不会重定位状态或配置。安装版 doctor 核对发行指纹、预算与状态路径。宿主管理状态另用仓库的 Verify 和 Doctor -HostTarget。
 
-项目身份绑定规范路径、卷和目录文件 ID。show 和 latest 只查同一项目与同一区域。旧记录缺少新 schema 或项目身份时，自动查询与回收均跳过。核验路径组件、大小写敏感目录、卷类型、链接和打开后的最终路径与文件身份。系统及 Git 固定工具可能是多硬链接文件，此例外仅限策略绑定的路径。文件检查无法锁定未来启动时子进程按名字重新打开的所有目标。
+项目身份绑定规范路径、卷和目录文件 ID。show 和 latest 只查同一项目与同一区域。兼容 schema 2、3，版本未知或缺少项目身份时，自动查询与回收均跳过。核验路径组件、大小写敏感目录、卷类型、链接和打开后的最终路径与文件身份。系统及 Git 固定工具可能是多硬链接文件，此例外仅限策略绑定的路径。文件检查无法锁定未来启动时子进程按名字重新打开的所有目标。
 
 ## 五个边界
 
@@ -21,6 +21,57 @@
 inspect 返回原始长度、SHA-256、编码候选、BOM 和换行统计。read --raw 不进行任何转码。read 的文本输出去除已识别 BOM 后编码为 UTF-8，保留原行分隔符。--lines M:N 使用从 1 开始、两端包含的行号。若 PowerShell 消费者将字节转成字符串，外层仍可能损失数据。
 
 `encoding.splice` 是仅限工作区沙箱的内部接口。它用旧哈希和半开字节区间进行替换，检查字符边界、CRLF、BOM、编码往返和未修改字节。它将原文件装入内存，适合小型精确补丁。未提供对真实项目的通用写入入口。大文件按需分块读取。
+
+## Wave 3 只读检查
+
+以下示例在仓库根启动源码版，`--workspace` 后填待检查的项目根。检查不生成运行存证。普通结果写一条 UTF-8 JSON 到 stdout。检查通过返回 0，发现冲突、漂移或不安全的路径诊断返回 1。参数解析失败返回 2。项目根无效、基线无法读取、工具不可用、仓库不支持等执行错误返回 125，诊断 JSON 写到 stderr。
+
+```powershell
+$py = 'E:\c6_python\python.exe'
+$aw = @('-I','-B','-S','-X','utf8',(Join-Path $PWD 'agywin.py'),'--workspace',$PWD.ProviderPath)
+& $py @aw inspect --path-info
+& $py @aw inspect --path-info -- 'src\中文 [1].py'
+& $py @aw patch --check --encoding utf-8 changes.diff
+& $py @aw verify-change --encoding utf-8 src/agywin/cli.py config/defaults.json
+& $py @aw git-status
+& $py @aw verify-change --head --encoding utf-8 src/agywin/cli.py
+```
+
+### 路径诊断
+
+`inspect <path>` 的原有输出不变。`inspect --path-info [path]` 默认诊断项目根本身，返回 `absolutePath`、`relativePath`、`length`、`maxPathExceeded`、`nonAscii` 和 `wildcards`。长度按 UTF-16 代码单元计，不含结尾 NUL。达到 260 标记传统 MAX_PATH 风险，长路径仍可安全打开时允许通过。`[]` 仅提示 PowerShell 通配风险，建议使用 `-LiteralPath`。
+
+先做词法和受管区隔离检查，拒绝 UNC、设备路径、驱动器相对路径、穿越、保留名、非法字符、尾点尾空格和命名流。再用 `OPEN_REPARSE_POINT` 从卷根逐级固定路径，核对最终路径和大小写模式。遇到重解析点只报告 `blockedAt` 和标签，`symlink`、`junction` 分别指符号链接、挂载点标签。安全的缺失路径返回 `exists=false`、`safe=true`，不创建文件。无法安全判断存在性时为 null。已有对象返回属性、卷序列号、128 位 FileId 和 ADS 检查结果，普通文件另报硬链接数和大小。`safe` 只描述此次探测。后续文件检查会重新授权并持有拒写、拒删的读句柄。
+
+### 补丁预检
+
+`patch --check [file|-]` 读取项目内文件或二进制标准输入，省略参数等同 `-`。补丁本身须为无 BOM UTF-8 并以 LF 或 CRLF 结束。`--encoding` 指定目标文件的编码。支持已有普通文件的 unified diff、多文件、多 hunk、`a/` 与 `b/` 前缀、普通 Git `diff --git` 和 `index` 行、`\ No newline at end of file` 标记。Git 生成补丁时可用 `git -c core.quotepath=false diff`。传输时保留每一行的原始分隔符，避免经过 PowerShell 文本管道改变编码和换行。
+
+按旧、新两侧的起点与行数检查顺序、重叠和上下文，不搜索近似位置。上下文和删除行须逐字符匹配，包括空格与换行。内存模拟后复核编码往返、BOM、换行风格和非空正文的末尾换行。混合换行、裸 CR、不可编码字符、重复目标、创建、删除、更名、模式变更、二进制差异及带 Git C 风格引号的路径均不支持。没有应用补丁的写入口。
+
+`applicable` 为整体结论，`files` 列出通过预检文件的 `before`、`after` 摘要。`issues` 标记错误类型。上下文冲突包含从 1 开始的 `hunk`、`patchLine`、`targetLine` 和期望、实际行的 UTF-8 摘要，不回显行正文。补丁最多 250,000 行，目标最多 1,000,000 个 LF。补丁、目标、快照及待比较的 HEAD 文件各限 16 MiB。
+
+### 改动核验
+
+`verify-change <文件...>` 报告字节数、SHA-256、编码、BOM、换行计数、末尾换行和语法。无 BOM 的非 ASCII 文本若有多个严格解码候选，使用 `--encoding` 消歧。NUL、重复 BOM、无法往返或混合换行报错。Python 源文件检查编码声明并在内存编译，JSON 拒绝非有限数，TOML 使用 `tomllib`。不执行项目代码。其他类型的 `syntax` 为 null。单文件可传 `--sha256 <64 位小写十六进制>`。
+
+```powershell
+# 由调用方保存改动前的报告。后续仅允许 cli.py 的内容改变。
+$before = & $py @aw verify-change --encoding utf-8 src/agywin/cli.py config/defaults.json
+if ($LASTEXITCODE) { throw '基线检查失败' }
+$before | Set-Content -LiteralPath '.\baseline.json' -Encoding utf8NoBOM
+& $py @aw verify-change --baseline baseline.json src/agywin/cli.py
+```
+
+- `--baseline <报告>` 仅接受同一项目成功的快照。逐项重验全部基线成员。未列为允许改动的成员若发生哈希变化，返回 `unexpected_file`。不传文件表示所有成员都应保持原样。快照不枚举未收录的新文件，须由调用方保护快照本身。
+- `--head` 或 `--baseline HEAD` 使用状态查询返回的固定提交 ID，经 `ls-tree -z` 与普通 blob ID 读取基线。无文件参数时检查状态中全部改动。有参数时也检查指定文件，并把其他改动报告为意外文件。重命名、复制以原路径取基线，冲突、缺失文件报错。新文件仅能检查当前内容。比较对象是 HEAD 原始字节和磁盘文件，索引状态用于发现改动，不验证单独暂存的内容。Git 的换行转换可能使检出的文件与仓库字节不同。
+- 对比时即使允许内容变化，也检查 `bom_changed`、`encoding_changed`、`newline_changed`、`terminal_changed` 和 `invalid_encoding`。结果仅覆盖本次逐文件读取，多个文件之间没有全局原子快照。
+
+### Git 状态
+
+`git-status` 要求工作根本身是本地独立仓库。仅运行通过工具策略和身份核验的 Git，缺少该命令所需能力时返回 `MISSING_OPTIONAL` 和 125，绑定漂移返回 `TOOL_DRIFT`。部署的核心工具集合保持不变。子进程环境隔离 PATH、Git 配置注入、系统和用户配置，关闭可选锁、分页、Hook、按需网络拉取及子模块递归。启动前检查工作树和 Git 元数据的重解析点，拒绝外部 gitdir、对象库重定向、配置 include、可执行过滤器和 fsmonitor 配置。不修改 `.gitconfig`。大仓库的目录预检和逐文件 HEAD 查询有额外开销。
+
+通过 `-c core.quotepath=false status --porcelain=v2 -z --branch --ahead-behind` 读取状态。`root`、`branch`、`head`、`detached`、`upstream`、`ahead`、`behind` 表示仓库及跟踪关系，缺失的值为 null。`staged`、`unstaged`、`untracked`、`conflicted` 按索引和工作树分类，同一文件可能兼有暂存与未暂存改动。路径用 NUL 切分，保留中文、方括号和空格。`xy` 为两列状态，更名与复制另有 `originalPath` 和相似度 `score`。不输出远端 URL、配置值或 Git 错误原文。分支与路径展示使用现有凭据过滤器。
 
 ## 本机工具锁与短入口
 
@@ -95,9 +146,19 @@ stage 从 0 开始，physicalLine 和 frame 从 1 开始。LF 或 CRLF 结束物
 
 默认写入 STATE_ROOT/runs/<id>。使用 --area name 时切换为 .sandbox/name/runs/<id>，源码下的命名沙箱在仓库内，安装后的命名沙箱在 AgyWin 下。id 为 32 位小写十六进制。raw 的两条流中都不插入 id。并发时在调用前生成唯一 --run-id，随后按 id 查询。`runs list --limit 10` 按开始时间倒序列出同一项目和区域的 id、status、exitCode、started、bytes、capture。`latest` 遇到重叠运行、相同开始时间或未结束的竞争记录时返回 125 并列出候选 ID。已有目录阻止重复使用同一标识符，过期后不能依赖它防重。
 
-每区默认最多 512 条、原始流与稀疏索引合计 1 GiB、留存 24 小时。孤儿也占配额，正常元数据不计入流容量。--max-bytes 必须为正且不能超过区域上限，--hours 可设为 0 至区域留存上限，只能缩短本项目的留存。按需回收在区域锁内进行。容量紧张时，可按时间回收其他项目已超过区域留存期的记录。保留其他项目未过期记录、租约占用项、归属不明或内容漂移项。见[回收预演](transactions.md#运行存证管理)。
+每区默认最多 512 条、落盘流与稀疏索引合计 1 GiB、留存 24 小时。孤儿也占配额，正常元数据不计入流容量。--max-bytes 必须为正且不能超过区域上限，--hours 可设为 0 至区域留存上限，只能缩短本项目的留存。按需回收在区域锁内进行。容量紧张时，可按时间回收其他项目已超过区域留存期的记录。保留其他项目未过期记录、租约占用项、归属不明或内容漂移项。见[回收预演](transactions.md#运行存证管理)。
 
-捕获无法初始化时不启动命令，capture 为 init_failed，容量不足返回 125，准备超时返回 124。命令启动后的存储异常与业务退出码分开报告。quota 表示容量用尽，short_write 表示短写，incomplete 表示交付或终止未确认等情况。查看 storageWarnings 中的 evidence_drift 等警告。每流分别保存 receivedBytes、storedBytes、receivedSha256、storedSha256 和 captureStatus。新建流还保存 volumeSerial 和 fileId。补读和回收均核对已存前缀长度、摘要及可用身份，兼容没有身份字段的旧记录。
+捕获无法初始化时不启动命令，capture 为 init_failed，容量不足返回 125，准备超时返回 124。命令启动后的存储异常与业务退出码分开报告。quota 表示容量用尽，short_write 表示短写，incomplete 表示交付或终止未确认等情况。查看 storageWarnings 中的 evidence_drift 等警告。新建运行存证采用 schema 3，`captureStatus` 区分完整与部分捕获。`.bin` 由以下三组字段描述。
+
+| 每流计量 | 字节及 SHA-256 的对象 |
+|---|---|
+| `receivedBytes`、`receivedSha256` | 从执行管道实际收到的完整内容。顶层 `bytes`、`sha256` 延用此口径。 |
+| `originalBytes`、`originalSha256` | 已保存的原始前缀，完整捕获时等于接收内容，每流最多 1 GiB。 |
+| `storedBytes`、`storedSha256` | 实际文件内容，`compression` 为 `none` 或 `gzip`。文件另绑定 `volumeSerial`、`fileId`。 |
+
+首块至少 4 KiB 且压缩后更小时采用 gzip。后续按约 1 MiB 的缓冲分块写入独立 gzip 成员，无需整流驻留内存或把解压内容写入临时文件。首块容量不足时改存可容纳的原始前缀。后续成员空间不足时保留已经完整提交的成员。索引仍在原始字节坐标上生成。
+
+提交压缩存证前重新打开落盘文件，验证身份、ADS、物理长度和摘要，分块解压并核对原始长度、摘要及锚点。补读或回收也做这些检查，超出声明长度、解压损坏、锚点不在字符边界或行号不一致即拒绝。schema 2 的 `stored*` 同时代表落盘和已存原始前缀，兼容无身份字段或无索引的早期记录。
 
 `meta.json` 记录每流请求与实际编码、BOM/歧义、issue、issueOffset。诊断模式另存 parserVersion 和有界事件。raw 在运行时不提取诊断。已提交流及可选索引在补读前均核对完整 SHA-256、长度和文件身份，旧记录可无索引。已记录的编码优先用于补读，显式指定其他编码会放弃原索引。
 
@@ -113,6 +174,6 @@ $r = & $py @aw run --mode diagnostic --pipeline-json $pipe --stream-encoding std
 
 --diagnostics 默认汇总所有流，可用 --stream 或 --stderr 缩小范围。--around-error 选择当前流保留列表中的第 N 项，从 1 开始，默认前后各 6 个物理行，可设 --context 0。--bytes 以原始字节指定零基半开区间，--raw 允许任意边界，--safe 要求有效文本边界并先脱敏，无法对齐的部分窗口保守隐藏。未指定流时读取 stdout。安全补读仍从流首推进过滤状态。单条物理行可能很长，按字节限定可控制补读量。
 
-show 持有读租约。--tail 在同一只读句柄上合并哈希与检查，再读取指定行。--safe 可与 --lines 或 --tail 组合，从流首推进控制串与 PEM 状态，仅输出选中行的脱敏文本。--safe 与 --raw 互斥。--raw 仍输出已存原始字节。补读不完整存证的已存前缀后返回 125，可用 --meta 查询取消和捕获状态。
+show 持有读租约。`--meta` 检查全部已提交流，其他补读检查所选流。压缩流先核验两层内容，再从同一个受保护句柄解压并补读。`--tail`、`--lines` 和 `--around-error` 都使用原始文本位置。gzip 向后定位可能从头解压，短区间也要支付完整校验成本。--safe 可与 --lines 或 --tail 组合，从流首推进控制串与 PEM 状态，仅输出选中行的脱敏文本。--safe 与 --raw 互斥。--raw 仍输出已存原始字节。补读不完整存证的已存前缀后返回 125，可用 --meta 查询取消和捕获状态。
 
 --no-store 不生成运行目录，--sensitive 限制在预览模式且禁落盘。--redact-strict 禁存盘并隐藏输出正文。预览对常见 token、密码和认证头做启发式脱敏。默认原始日志不脱敏。敏感任务不要在 argv 中传递秘密，且避免把原文送入模型。子进程自己的文件与网络行为不受此选项控制。

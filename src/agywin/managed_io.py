@@ -75,8 +75,12 @@ _set_info.restype = wt.BOOL
 
 def delete_on_close(f):
     """FileDispositionInfo 绑定已验证的句柄，避免关闭后按路径重开删除。"""
+    dispose_handle(msvcrt.get_osfhandle(f.fileno()))
+
+
+def dispose_handle(handle):
     flag = wt.BOOL(True)
-    if not _set_info(msvcrt.get_osfhandle(f.fileno()), 4, ct.byref(flag), ct.sizeof(flag)):
+    if not _set_info(handle, 4, ct.byref(flag), ct.sizeof(flag)):
         raise ct.WinError(ct.get_last_error())
 
 

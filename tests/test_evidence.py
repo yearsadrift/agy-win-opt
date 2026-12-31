@@ -257,7 +257,10 @@ class Evidence(Case):
     def test_legacy_streams(self):
         c = self.complete()
         doc = json.loads(c.meta.read_bytes())
+        doc["schema"] = 2
         for entry in doc["streams"].values():
+            for field in ("compression", "originalBytes", "originalSha256"):
+                entry.pop(field)
             self.assertEqual(len(entry.pop("volumeSerial")), 16)
             self.assertEqual(len(entry.pop("fileId")), 32)
         c.meta.write_bytes(data(doc))
@@ -331,7 +334,7 @@ class Evidence(Case):
     def test_S05_schema(self):
         c = self.complete()
         m = json.loads(c.meta.read_bytes())
-        for key, value in (("started","0"), ("started",True), ("status",[]), ("schema",3),
+        for key, value in (("started","0"), ("started",True), ("status",[]), ("schema",4),
                            ("managedFiles",[]), ("streams",{}), ("project","wrong")):
             c.meta.write_bytes(data(dict(m,**{key:value})))
             issues: list[dict] = []

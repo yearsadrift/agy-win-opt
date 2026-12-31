@@ -141,6 +141,8 @@ except SystemExit as e:
     assert not e.code
 for name in sys.argv[2].split(','):
     assert 'agywin.'+name not in sys.modules, name
+for name in ("paths", "changes", "patch", "git_status"):
+    assert 'agywin.'+name not in sys.modules, name
 """
         file = self.put("ok")
         run = self.diag(*PY, "-c", "print(1)")

@@ -34,19 +34,34 @@ def parser(argv):
     p.add_argument("--area", help="工作区内独立测试沙箱名称")
     p.add_argument("--workspace", help="显式授权的本地项目目录")
     subs = p.add_subparsers(dest="command", required=True)
-    names = ("inspect", "read", "run", "show", "runs", "doctor")
+    names = ("inspect", "read", "run", "show", "runs", "doctor", "patch", "verify-change", "git-status")
     for name in (cmd,) if cmd in names else names:
         q = subs.add_parser(name, allow_abbrev=False)
         if name != cmd:
             continue
         if name == "runs":
-            q.add_argument("action", choices=["list"])
-            q.add_argument("--limit", type=int, default=10)
+            q.add_argument("action", choices=["list", "gc"])
+            q.add_argument("--limit", type=int)
+            q.add_argument("--plan-id", help="执行当前项目过期存证回收计划")
+        elif name == "git-status":
+            continue
         elif name != "doctor":
             from .encoding import ENCODINGS
             q.add_argument("--encoding", choices=("auto", *ENCODINGS), default="auto")
-        if name in ("inspect", "read"):
+        if name == "inspect":
+            q.add_argument("path", nargs="?")
+            q.add_argument("--path-info", action="store_true")
+        if name == "read":
             q.add_argument("path")
+        if name == "patch":
+            q.add_argument("--check", action="store_true", required=True)
+            q.add_argument("patch", nargs="?", default="-", help="统一差异文件，默认从标准输入读取")
+        if name == "verify-change":
+            q.add_argument("paths", nargs="*")
+            comparison = q.add_mutually_exclusive_group()
+            comparison.add_argument("--baseline", help="先前 verify-change 输出的工作区内 JSON 文件或 HEAD")
+            comparison.add_argument("--head", action="store_true")
+            q.add_argument("--sha256", help="单文件期望 SHA-256")
         if name in ("read", "show"):
             g = q.add_mutually_exclusive_group()
             (q if name == "show" else g).add_argument("--raw", action="store_true")
@@ -149,7 +164,7 @@ def main(argv=None):
             send(
                 dict(
                     status="error",
-                    error=type(exc).__name__,
+                    error=getattr(exc, "code", type(exc).__name__),
                     message="敏感任务失败" if getattr(args, "sensitive", False) or getattr(args,"redact_strict",False) else str(exc)[:500],
                 ),
                 sys.stderr.buffer,
@@ -165,10 +180,32 @@ def dispatch(args):
         report = doctor(args.quick, args.area)
         send(report)
         return 1 if report["status"] in ("FAIL", "UNKNOWN") else 0
+    if args.command in ("patch", "verify-change", "git-status") or getattr(args, "path_info", False):
+        from .paths import project_root
+        with project_root(args.workspace) as args.work:
+            if args.command == "inspect":
+                from .paths import path_info
+                result = path_info(args.work, "." if args.path is None else args.path)
+                send(result)
+                return int(not result["safe"])
+            if args.command == "git-status":
+                from .git_status import status
+                send(status(args.work))
+                return 0
+            if args.command == "patch":
+                from .patch import check
+                result = check(args)
+            else:
+                from .changes import verify
+                result = verify(args)
+            send(result)
+            return int(not result["ok"])
     args.work = workspace(args.workspace)
     args.project = project_id(args.work)
     if args.command in ("inspect", "read"):
         from .encoding import inspect, read
+        if args.path is None:
+            raise ValueError("inspect 需要路径或 --path-info")
         args.path = project_path(args.path, args.work)
     if args.command == "inspect":
         send(inspect(args.path, args.encoding, base=args.work))
@@ -179,8 +216,15 @@ def dispatch(args):
 
         return execute(args, pipeline(args))
     elif args.command == "runs":
-        from .store import list_runs
-        send(dict(runs=list_runs(area(args.area), args.project, args.limit)))
+        from .store import list_runs, gc
+        if args.action == "gc":
+            if args.limit is not None:
+                raise ValueError("--limit 仅适用于 runs list")
+            send(gc(area(args.area), args.project, args.plan_id))
+        else:
+            if args.plan_id is not None:
+                raise ValueError("--plan-id 仅适用于 runs gc")
+            send(dict(runs=list_runs(area(args.area), args.project, 10 if args.limit is None else args.limit)))
     elif args.command == "show":
         return show(args)
     return 0

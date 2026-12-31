@@ -162,7 +162,11 @@ class Execute(Case):
         self.assertEqual(d["bytes"], dict(stdout=8 << 20, stderr=8 << 20))
         folder, meta = locate(self.base, d["id"])
         for key, byte in (("stdout", 1), ("stderr", 2)):
-            self.assertEqual(digest(folder / (key + ".bin")), sha(bytes([byte]) * (8 << 20)))
+            stream = meta["streams"][key]
+            self.assertEqual(digest(folder / (key + ".bin")), stream["storedSha256"])
+            actual = self.invoke("show", d["id"], "--stream", key, "--raw").stdout
+            self.assertEqual(sha(actual), sha(bytes([byte]) * (8 << 20)))
+            self.assertEqual(stream["originalSha256"], sha(actual))
 
     def test_X07_large(self):
         d = self.diag(*FIX, "log", 1 << 20, rc=1)
